@@ -7,6 +7,19 @@ const GATE = preload("res://shaders/gate.gdshader")
 const HALO = preload("res://shaders/halo.gdshader")
 const COLORS := [Color("a584ff"), Color("ff8366"), Color("58e4e7"), Color("ff93cc")]
 const ICE := Color("83ffec")
+var wells: Array[ShaderMaterial] = []
+var waves: Array[MeshInstance3D] = []
+var touchdown: MeshInstance3D
+var burst_time := 1.
+var launch_dir := Vector3.FORWARD
+var burst_at := Vector3.ZERO
+var charged := false
+var loft := 0.
+var aim_lift := 0.
+var surge := 0.
+const GOLD := Color("ffce54")
+const LILAC := Color("b19aff")
+
 var camera := Camera3D.new()
 var sky := ShaderMaterial.new()
 var gates: Array[ShaderMaterial] = []
@@ -82,11 +95,12 @@ func _ready() -> void:
 	build_distance()
 	finish_batch(true)
 	build_ball()
-	for i in 146:
+	build_fields()
+	for i in 235:
 		var dot := sphere(self, Vector3.ZERO, .043, Color.WHITE, true)
 		dot.visible = false
 		dots.append(dot)
-	for i in 26:
+	for i in 38:
 		var dot := sphere(self, Vector3.ZERO, .088, ICE, true)
 		dot.visible = false
 		trail.append(dot)
@@ -546,6 +560,20 @@ func build_course() -> void:
 		shader.set_shader_parameter("tint", COLORS[i])
 		wall.material_override = shader
 		gates.append(shader)
+		if g.has("gap"):
+			var twin := piece(self, qp, wall.position + Vector3.FORWARD * .48, COLORS[i], true)
+			twin.material_override = shader
+			for x in [g.lo, g.hi]:
+				var post := Track.ground(Vector2(x, g.z - .48))
+				column(post + Vector3.UP * .59, .075, 1.1, Color("354369"))
+				sphere(self, post + Vector3.UP * 1.2, .095, Color.WHITE, true)
+				beam(
+					post + Vector3.UP * 1.13,
+					post + Vector3.UP * 1.13 + Vector3.BACK * .48,
+					.08,
+					.08,
+					COLORS[i]
+				)
 		for x in [g.lo, g.hi]:
 			var p := Track.ground(Vector2(x, g.z))
 			column(p + Vector3.UP * .12, .157, .24, Color("1b3751"))
@@ -624,17 +652,34 @@ func update_camera(dt: float, game, aim: Vector2) -> void:
 	var forward := Vector2.UP.rotated(yaw)
 	var speed_ratio := minf(speed / Rules.MAX_SPEED, 1.)
 	pullback = lerpf(pullback, speed_ratio if not reduced else 0., 1. - exp(-dt * 4.))
-	var dist := 5.15 * zoom + 1.3 * pullback
+	var lift_target := clampf(loft / 48., 0., 1.) if speed == 0. and not game.sunk else 0.
+	if game.airborne:
+		lift_target = clampf(loft / 48., 0., 1.) * .43
+	aim_lift = lerpf(aim_lift, lift_target, 1. - exp(-dt * 9.)) if not reduced else lift_target
+	var height: float = game.altitude
+	var kick := pow(1. - burst_time, 3.) if not reduced else 0.
+	var dist := 5.15 * zoom + 1.3 * pullback + surge * 1.05 + aim_lift * 2.1 + height * .23
 	var p: Vector2 = game.position
-	var base := Track.ground(p, .21)
-	var above := dist * .56
+	var base := Track.ground(p, .21 + height)
+	var above := dist * .56 + height * .21
 	var from := p - forward * dist
 	var climb := Track.height(from.y) - Track.height(p.y)
 	above += maxf(-.38, climb * .65)
-	var chase := base - world(forward) * dist + Vector3.UP * above
-	var pitch := atan2(above, dist) - .212
-	var gaze := world(forward) * cos(pitch) + Vector3.DOWN * sin(pitch)
-	camera.fov = lerpf(56. + pullback * 5., 41., intro)
+	# Move to a three-quarter view so a high arc has a visible peak.
+	var side := Vector3(-forward.y, 0, forward.x)
+	var offset := dist * .71 * aim_lift
+	var chase := base - world(forward) * dist + Vector3.UP * above + side * offset
+	var pitch := (
+		atan2(above, sqrt(dist * dist + offset * offset))
+		- .212
+		- .062 * aim_lift
+		+ minf(.23, height * .05)
+	)
+	var gaze := (
+		(world(forward) - side * .34 * aim_lift).normalized() * cos(pitch)
+		+ Vector3.DOWN * sin(pitch)
+	)
+	camera.fov = lerpf(56. + pullback * 5. + surge * 5. + aim_lift * 16. + kick * 10., 41., intro)
 	camera.position = chase
 	camera.look_at(chase + gaze)
 	if top_view and intro <= 0:
@@ -662,10 +707,11 @@ func update_camera(dt: float, game, aim: Vector2) -> void:
 
 func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> void:
 	intro = move_toward(intro, 1. if menu else 0., 1. if reduced else dt * 1.8)
+	power_fx(dt, game, menu)
 	update_camera(dt, game, aim)
 	if not reduced:
 		clock += dt
-	orbit.rotation.y = clock * 1.4
+	orbit.rotation.y = clock * 1.4 + burst_time * TAU * 2.
 	for i in gates.size():
 		var z: float = Rules.GATES[i].z
 		var behind: bool = (camera.position.z - z) * (game.position.y - z) < 0.
@@ -673,17 +719,19 @@ func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> vo
 		gates[i].set_shader_parameter("clock", clock)
 		gates[i].set_shader_parameter("pulse", pulses[i])
 		pulses[i] = maxf(0, pulses[i] - dt * 1.75)
-	electron.position = Track.ground(Rules.TEE if menu else game.position, Rules.RADIUS + .03)
+	electron.position = Track.ground(
+		Rules.TEE if menu else game.position, Rules.RADIUS + .03 + (0. if menu else game.altitude)
+	)
 	electron.visible = menu or not game.sunk
 	electron.scale = Vector3.ONE * (1. + intro * .36)
-	shadow.visible = electron.visible
+	shadow.visible = electron.visible and (menu or Track.on_course(game.position))
 	shadow.rotation.x = (
 		atan((Track.height(game.position.y - .1) - Track.height(game.position.y + .1)) / .2)
 		if not menu
 		else 0.
 	)
 	shadow.position = Track.ground(Rules.TEE if menu else game.position, .009)
-	shadow.scale = electron.scale
+	shadow.scale = electron.scale * (1. + minf(.65, game.altitude * .1))
 	finish_time = finish_time + dt if game.sunk and not menu else 0.
 	for i in sparks.size():
 		var t := finish_time
@@ -698,37 +746,121 @@ func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> vo
 
 	var active: bool = not menu and not reduced and game.velocity != Vector2.ZERO
 	if active and dt > 0:
-		history.push_front(electron.position)
+		if history.is_empty():
+			history.push_front(electron.position)
+		else:
+			var previous: Vector3 = history.front()
+			var n := clampi(ceili(previous.distance_to(electron.position) / .14), 1, 16)
+			for step in range(1, n + 1):
+				history.push_front(previous.lerp(electron.position, float(step) / n))
 	if not active:
 		history.clear()
 	elif history.size() > trail.size():
-		history.pop_back()
+		history.resize(trail.size())
 	for i in trail.size():
 		trail[i].visible = i < history.size() and active
 		if trail[i].visible:
 			trail[i].position = history[i]
-			trail[i].scale = Vector3.ONE * .19 * (1. - float(i) / trail.size())
+			trail[i].scale = Vector3.ONE * (.19 + .12 * surge) * (1. - float(i) / trail.size())
+	draw_route(route, game.position)
+
+
+## A ring at the launch point and a second, faster ring travelling
+## along the drive. Both share the electron's colour at full power.
+func build_fields() -> void:
+	for w in Track.WELLS:
+		var plane := QuadMesh.new()
+		plane.size = Vector2.ONE * 2. * w.radius
+		var disc := piece(self, plane, Track.ground(w.center, .016), Color.WHITE, true)
+		disc.rotation.x = -PI * .5
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/well.gdshader")
+		disc.material_override = m
+		wells.append(m)
+	for i in 3:
+		var ring := TorusMesh.new()
+		ring.inner_radius = .96
+		ring.outer_radius = 1.
+		ring.rings = 56
+		ring.ring_segments = 6
+		var wave := piece(self, ring, Vector3.ZERO, GOLD if i != 1 else Color.WHITE, true)
+		wave.visible = false
+		waves.append(wave)
+	touchdown = piece(self, landing.mesh, Vector3.ZERO, GOLD, true)
+	touchdown.visible = false
+
+
+func launch(game) -> void:
+	burst_at = Track.ground(game.position, .18)
+	launch_dir = world(game.velocity, game.vertical_speed).normalized()
+	burst_time = 0. if game.full_power and not reduced else 1.
+
+
+func power_fx(dt: float, game, menu: bool) -> void:
+	var moving: bool = game.velocity != Vector2.ZERO
+	var blazing: bool = not menu and (game.full_power if moving else charged)
+	var tint := GOLD if blazing else ICE
+	var hot := 1. if blazing and moving and not reduced else 0.
+	surge = lerpf(surge, hot, 1. - exp(-dt * 7.))
+	burst_time = minf(1., burst_time + dt)
+	for i in waves.size():
+		var t := burst_time * 1.9 - i * .18
+		var wave := waves[i]
+		wave.visible = not reduced and not menu and t > 0 and t < 1.
+		if wave.visible:
+			wave.position = burst_at + launch_dir * t * (3. + i)
+			wave.basis = Basis(Quaternion(Vector3.UP, launch_dir))
+			wave.scale = Vector3.ONE * (.3 + 2.1 * t)
+			wave.scale.y *= maxf(.035, 1. - t)
+	for m in wells:
+		m.set_shader_parameter("clock", clock)
+	for o in orbit.get_children():
+		o.material_override = material(tint, true)
+	for i in trail.size():
+		trail[i].material_override = material(tint.lerp(Color.WHITE, .5 if i < 6 else 0.), true)
+	orbit.scale = Vector3.ONE * (1. + (.19 + .085 * sin(15. * clock) if blazing else 0.))
+
+
+func draw_route(route: Array, start: Vector2) -> void:
+	touchdown.visible = false
 	landing.visible = not route.is_empty()
 	if landing.visible:
 		var last: Dictionary = route.back()
 		var goal: bool = last.kind == "cup"
 		var stop: Vector2 = Rules.CUP if goal else last.at
-		landing.position = Track.ground(stop, .07)
+		landing.position = Track.ground(stop, .074 + last.get("h1", 0.))
 		landing.rotation.x = atan((Track.height(stop.y - .1) - Track.height(stop.y + .1)) / .2)
 		landing.scale = Vector3.ONE * (1.85 if goal else 1.)
-		landing.material_override = material(Color("ffdf52") if goal else Color.WHITE, true)
+		var tint := GOLD if goal else Color.WHITE
+		if last.kind == "out":
+			tint = Color("ff6047")
+		landing.material_override = material(tint, true)
 	var idx := 0
-	var from: Vector2 = game.position
+	var from := start
+	var remainder := 0.
 	for event in route:
 		var to: Vector2 = event.at
-		var n := ceili(from.distance_to(to) / .36)
-		for j in range(1, n + 1):
-			if idx >= dots.size():
+		var length := from.distance_to(to)
+		var air: bool = event.get("air", false)
+		var count := ceili((length - remainder) / .38)
+		for j in maxi(0, count):
+			if idx >= dots.size() or length < .00001:
 				break
-			dots[idx].position = Track.ground(from.lerp(to, float(j) / n), .055)
-			dots[idx].scale = Vector3.ONE * (.16 if j == n and event.kind != "seam" else .074)
+			var f := clampf((remainder + j * .38) / length, 0., 1.)
+			var height := .085
+			if air:
+				height = Rules.RADIUS + Rules.clearance(event, event.time * f)
+			dots[idx].position = Track.ground(from.lerp(to, f), height)
+			dots[idx].material_override = material(GOLD if air else Color.WHITE, true)
+			dots[idx].scale = Vector3.ONE * (.108 if air else .082)
 			dots[idx].visible = true
 			idx += 1
+		remainder += maxi(0, count) * .38 - length
+		if event.kind == "land" and not touchdown.visible:
+			touchdown.visible = true
+			touchdown.position = Track.ground(to, .07)
+			touchdown.rotation.x = atan((Track.height(to.y - .1) - Track.height(to.y + .1)) / .2)
+			touchdown.scale = Vector3.ONE * 1.38
 		from = to
 	for i in range(idx, dots.size()):
 		dots[i].visible = false

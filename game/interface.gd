@@ -181,6 +181,8 @@ func _draw() -> void:
 	var x := maxf(64, w * .079)
 	var y := h * .5
 	if root.page == "playing":
+		if root.course.burst_time < .86 and not root.course.reduced and not root.course.top_view:
+			drive_streaks(w, h, root.course.burst_time)
 		play_hud(w, h)
 		return
 	if root.page == "home":
@@ -201,23 +203,23 @@ func _draw() -> void:
 			note(
 				x,
 				y - 159,
-				"01    Aim & putt",
-				"Hold left-click. Drag up for power and sideways to",
-				"aim. Release to putt. Right-click cancels the shot."
+				"01    Aim & launch",
+				"Drag up for power and sideways to aim. Release",
+				"to shoot. Right-click to cancel. Q / E adjusts loft."
 			)
 			note(
 				x,
 				y - 48,
-				"02    Read the waves",
-				"Dots assume a pass. Compare impact energy with",
-				"barrier height in eV. Even a weaker shot can tunnel."
+				"02    Read the green",
+				"Purple wells pull in rolling shots. Loft over them or",
+				"use their pull to bend a putt. Gold marks flight."
 			)
 			note(
 				x,
 				y + 63,
-				"03    Cross the bridge",
-				"Hit the yellow arrows for a boost. Bank off rails,",
-				"dodge bumpers and enter the cup below 3.8 m/s."
+				"03    Tune the gates",
+				"Dots assume a pass. At the twin gate, tune power",
+				"to hit a peak on the graph for the best odds."
 			)
 			label(
 				"A / D   Aim      W / S   Power      Shift   Fine control",
@@ -228,7 +230,7 @@ func _draw() -> void:
 				550
 			)
 			label(
-				"Space   Putt     Tab   View     R   Recenter     Esc   Pause",
+				"Space   Hit     0   Flat     Tab   View      Esc   Pause",
 				x,
 				y + 211,
 				19,
@@ -335,11 +337,21 @@ func draw_map() -> void:
 		draw_line(
 			map_point(Vector2(g.lo, g.z)), map_point(Vector2(g.hi, g.z)), Course.COLORS[i], 4., true
 		)
+	for well in Track.WELLS:
+		draw_circle(map_point(well.center), 4.8, Course.LILAC, true, -1, true)
+		draw_circle(map_point(well.center), 2.8, INK, true, -1, true)
 	for peg in Track.PEGS:
 		draw_circle(map_point(Vector2(peg.x, peg.y)), peg.z * 2.08, Color("ffba6a"), true, -1, true)
 	var end := map_point(Rules.CUP)
 	draw_circle(end, 4.2, PAPER)
 	icon("flag", end + Vector2(6, -12), Color("ff9365"))
+	if root.options.guide and root.loft > 0. and not root.route.is_empty():
+		var a := map_point(root.game.position)
+		for hit in root.route:
+			var b := map_point(hit.at)
+			draw_line(a, b, Course.GOLD if hit.has("air") else PAPER, 1.55, true)
+			a = b
+		draw_circle(a, 3.1, Color("ff6047") if root.route.back().kind == "out" else PAPER)
 	var ball := map_point(root.game.position)
 	var d: Vector2 = (
 		root.direction if root.game.velocity == Vector2.ZERO else root.game.velocity.normalized()
@@ -369,52 +381,140 @@ func play_hud(w: float, h: float) -> void:
 		panel(Rect2(w * .5 - 179, 42, 358, 53), PANEL)
 		label(root.report, w * .5, 76, 20, MINT, 600, true)
 	var moving: bool = root.game.velocity != Vector2.ZERO
-	var speed: float = root.game.velocity.length() if moving else root.speed
-	var bx := w / 2. - 271.
-	panel(Rect2(bx, h - 117, 542, 88), PANEL)
-	label("ROLLING" if moving else "POWER", bx + 24, h - 79, 15, MINT, 700)
-	label("%.1f m/s" % speed, bx + 113, h - 79, 21, PAPER, 600)
-	label("%.2f eV" % Rules.energy(speed), bx + 240, h - 79, 21, PAPER, 600)
-	panel(Rect2(bx + 24, h - 62, 347, 10), Color("345366"), 4)
-	if speed > .3:
-		panel(Rect2(bx + 24, h - 62, 347 * minf(1., speed / Rules.MAX_SPEED), 10), MINT, 4)
+	var air: bool = root.game.airborne
+	var speed: float = (
+		sqrt(root.game.velocity.length_squared() + root.game.vertical_speed ** 2)
+		if moving
+		else root.speed
+	)
+	var hot: bool = root.game.full_power if moving else speed >= Rules.MAX_SPEED - .01
+	var accent := Course.GOLD if hot else MINT
+	var x := w * .5 - 326.
+	panel(Rect2(x, h - 121, 652, 94), PANEL, 18)
+	var mode := ("FLIGHT" if air else "ROLL") if moving else ("MAX" if hot else "POWER")
+	label(mode, x + 22, h - 81, 15, accent, 800)
+	label("%.1f m/s" % speed, x + 104, h - 81, 20, PAPER, 600)
+	label("%.2f eV" % Rules.energy(speed), x + 209, h - 81, 20, PAPER, 600)
+	panel(Rect2(x + 22, h - 63, 282, 11), Color("345366"), 5)
+	if speed > .25:
+		panel(Rect2(x + 22, h - 63, 282 * minf(1., speed / Rules.MAX_SPEED), 11), accent, 5)
 	for i in range(1, 10):
-		var x := bx + 24 + 34.7 * i
-		draw_line(Vector2(x, h - 62), Vector2(x, h - 52), INK, 2.)
-	var shot := Rect2(bx + 394, h - 100, 130, 54)
+		var tx := x + 22 + 28.2 * i
+		draw_line(Vector2(tx, h - 63), Vector2(tx, h - 52), INK, 2.)
+	draw_line(Vector2(x + 325, h - 102), Vector2(x + 325, h - 46), Color("ffffff33"), 1.)
+	if moving:
+		label("HEIGHT", x + 417, h - 85, 15, accent, 700, true)
+		label("%.1f m" % root.game.altitude, x + 417, h - 53, 25, PAPER, 700, true)
+	else:
+		label("LOFT", x + 417, h - 87, 14, SOFT, 700, true)
+		label("%d°" % int(root.loft), x + 417, h - 54, 26, accent, 700, true)
+		for i in 2:
+			var r := Rect2(x + 342 + i * 108, h - 92, 42, 42)
+			var over: bool = not root.dragging and register(r, "lower" if i == 0 else "higher")
+			panel(r, accent if over else Color("24465b"), 11)
+			label(
+				"−" if i == 0 else "+",
+				r.get_center().x,
+				r.get_center().y + 8.,
+				25,
+				INK if over else PAPER,
+				600,
+				true
+			)
+	var shot := Rect2(x + 510, h - 102, 122, 56)
 	if not moving and not root.dragging:
-		panel(shot, PAPER if register(shot, "shoot") else MINT, 10)
-		label("Putt", shot.get_center().x, h - 65, 23, INK, 700, true)
+		panel(shot, PAPER if register(shot, "shoot") else accent, 11)
+		label(
+			"Launch" if root.loft > 0. else "Putt", shot.get_center().x, h - 66, 22, INK, 700, true
+		)
 	else:
 		label(
-			"Release" if not moving else "In play", shot.get_center().x, h - 66, 20, MINT, 600, true
+			"Release" if not moving else "In play",
+			shot.get_center().x,
+			h - 67,
+			20,
+			accent,
+			600,
+			true
 		)
-	if not moving:
-		var shown := []
-		for hit in root.route:
-			if hit.kind != "gate" or hit.gate in shown:
-				continue
-			var idx: int = hit.gate
-			var g: Dictionary = Rules.GATES[idx]
-			var p := Vector2(36, 130 + shown.size() * 82)
-			shown.append(idx)
-			panel(Rect2(p, Vector2(231, 70)), PANEL, 12)
-			draw_circle(p + Vector2(23, 24), 6, Course.COLORS[idx], true, -1, true)
-			label(
-				"Gate %d    %.0f%% pass" % [idx + 1, hit.probability * 100],
-				p.x + 39,
-				p.y + 31,
-				20,
-				Course.COLORS[idx].lightened(.36),
-				700
-			)
-			label(
-				"%.2f eV   /   %.2f eV barrier" % [hit.energy, g.ev], p.x + 18, p.y + 55, 16, SOFT
-			)
-		if root.dragging:
-			draw_line(root.drag_origin, root.drag_pointer, Color("ffffff9b"), 2., true)
-			draw_circle(root.drag_origin, 6., MINT, false, 2., true)
-		elif root.game.strokes < 2:
-			panel(Rect2(36, h - 115, 337, 84), Color("071d32dc"))
-			label("Drag up for power, sideways to aim", 54, h - 81, 18, PAPER, 600)
-			label("Release to putt    /    Tab for overhead", 54, h - 54, 16, MINT)
+	if moving:
+		return
+	predictions(w)
+	if root.dragging:
+		draw_line(root.drag_origin, root.drag_pointer, Color("ffffff9b"), 2., true)
+		draw_circle(root.drag_origin, 6., accent, false, 2., true)
+	elif root.game.strokes < 3:
+		panel(Rect2(36, h - 115, 304, 84), Color("071d32dc"))
+		label("Drag up to hit, sideways to aim", 54, h - 81, 18, PAPER, 600)
+		label("Q / E   Loft     0   Flat     Tab   View", 54, h - 54, 16, MINT)
+
+
+func predictions(w: float) -> void:
+	var seen := []
+	var y := 130.
+	if not root.route.is_empty() and root.route.back().kind == "out":
+		panel(Rect2(w * .5 - 142, 108, 284, 44), Color("782d32f5"))
+		label("Out of bounds on landing", w * .5, 137, 18, PAPER, 650, true)
+	var inside := Rules.well_at(root.game.position)
+	if inside >= 0 and root.loft <= 0.:
+		well_info(y, inside)
+		y += 72
+		seen.append("well")
+	for hit in root.route:
+		if hit.kind == "field" and not "well" in seen:
+			well_info(y, hit.well)
+			y += 72
+			seen.append("well")
+		if hit.kind not in ["gate", "clear"] or hit.gate in seen:
+			continue
+		var idx: int = hit.gate
+		seen.append(idx)
+		var g: Dictionary = Rules.GATES[idx]
+		var tint: Color = Course.COLORS[idx].lightened(.32)
+		if hit.kind == "clear":
+			panel(Rect2(36, y, 236, 48), PANEL, 12)
+			label("Clears gate %d" % [idx + 1], 54, y + 31, 19, tint, 650)
+			y += 60
+			continue
+		var twin := g.has("gap")
+		panel(Rect2(36, y, 255, 132 if twin else 70), PANEL, 12)
+		draw_circle(Vector2(59, y + 23), 6, Course.COLORS[idx], true, -1, true)
+		var name_text: String = "Twin gate" if twin else "Gate %d" % (idx + 1)
+		label("%s    %.0f%% pass" % [name_text, hit.probability * 100], 75, y + 30, 20, tint, 700)
+		label("%.2f eV   /   %.2f eV barrier" % [hit.energy, g.ev], 54, y + 55, 16, SOFT)
+		if twin:
+			var max_e := maxf(1.5, hit.energy * 1.1)
+			var path := PackedVector2Array()
+			for i in 111:
+				path.append(
+					Vector2(
+						54 + i * 1.98, y + 109 - 37. * Rules.gate_probability(max_e * i / 110., g)
+					)
+				)
+			draw_polyline(path, tint, 2., true)
+			var cx: float = 54. + 217.8 * hit.energy / max_e
+			draw_line(Vector2(cx, y + 66), Vector2(cx, y + 115), PAPER, 1.5, true)
+			draw_circle(Vector2(cx, y + 109. - 37. * hit.probability), 4., PAPER, true, -1, true)
+			label("0", 54, y + 125, 12, SOFT)
+			label("%.1f eV" % max_e, 230, y + 125, 12, SOFT)
+		y += 145. if twin else 82.
+
+
+func well_info(y: float, i: int) -> void:
+	panel(Rect2(36, y, 255, 60), PANEL, 12)
+	draw_arc(Vector2(63, y + 30), 11, 0, TAU, 32, Course.LILAC, 2., true)
+	draw_circle(Vector2(63, y + 30), 5, Course.LILAC)
+	label("Well   −%.2f eV" % Track.WELLS[i].depth, 88, y + 37, 19, Course.LILAC.lightened(.4), 650)
+
+
+func drive_streaks(w: float, h: float, t: float) -> void:
+	var center := Vector2(w * .5, h * .54)
+	for i in 60:
+		var theta := i * 2.39996
+		var axis := Vector2(cos(theta) * w, sin(theta) * h)
+		var phase := fposmod(i * .618 + t * 2., 1.)
+		var start := center + axis * (.38 + phase * .28)
+		var tip := start + axis * (.08 + .085 * sin(i * .75))
+		var side: Vector2 = axis.orthogonal().normalized() * (1. + phase)
+		var color := Color(1., .88, .56, .46 * (1. - t / .86) * sin(phase * PI))
+		draw_colored_polygon(PackedVector2Array([start, tip - side, tip + side]), color)

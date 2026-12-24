@@ -1,5 +1,6 @@
 extends RefCounted
-## Piecewise straight rolls on a contoured green. Positions use horizontal XZ.
+## Analytic rolls and ballistic flights. Positions use XZ, altitude measures
+## the gap between the bottom of the ball and the local turf.
 const Track = preload("res://game/track.gd")
 const TEE := Track.TEE
 const CUP := Track.CUP
@@ -10,7 +11,10 @@ const CAPTURE := .39
 const LIP_SPEED := 3.8
 const DRAG := 3.6
 const GRAVITY := 9.81
-const MAX_SPEED := 13.5
+const MAX_SPEED := 19.
+const MAX_LOFT := 60.
+const MAX_SEGMENTS := 384
+const SHELLS := 24
 const BOOST_SPEED := 13.
 const MASS := 9.1093837139e-31
 const JOULES_PER_EV := 1.602176634e-19
@@ -18,6 +22,12 @@ const HBAR := 1.054571817e-34
 const VELOCITY_SCALE := 60000.0
 const EPS := 0.000001
 
+var vertical_speed := 0.
+var altitude := 0.
+var airborne := false
+var full_power := false
+var origin := TEE
+var _segments := 0
 var position := TEE
 var velocity := Vector2.ZERO
 var sunk := false
@@ -52,14 +62,86 @@ static func transmission(e: float, v: float, width_nm: float) -> float:
 	return 1.0 / (1.0 + v * v * b * ratio * ratio / (4.0 * e))
 
 
-func shoot(initial: Vector2) -> void:
+## For a symmetric barrier pair sum all coherent internal reflections.
+## The phase is measured at the faces, so the free-flight phase uses the gap only.
+static func gate_probability(e: float, g: Dictionary) -> float:
+	var single := transmission(e, g.ev, g.nm)
+	if not g.has("gap") or single <= 0. or single >= 1.:
+		return single
+	var k := sqrt(2. * MASS * JOULES_PER_EV) * 1e-9 / HBAR
+	var arg: float = k * g.nm * sqrt(absf(e - g.ev))
+	var c := cosh(arg) if e < g.ev else cos(arg)
+	var f := 1. if arg < 1e-6 else (sinh(arg) if e < g.ev else sin(arg)) / arg
+	var s: float = (2. * e - g.ev) * k * g.nm * f / (2. * sqrt(e))
+	var phase: float = k * sqrt(e) * g.gap + atan2(s, c)
+	return 1. / (1. + 4. * (1. - single) * pow(cos(phase) / single, 2))
+
+
+static func scatter(hit: Dictionary, gate: int, normal_speed: float) -> void:
+	var g: Dictionary = GATES[gate]
+	hit.gate = gate
+	hit.at.y = g.z
+	hit.energy = energy(normal_speed)
+	hit.probability = gate_probability(hit.energy, g)
+
+
+## Concentric steps approximate U(r) = -depth * (1 - r²/R²).
+## Tangential momentum is conserved. Insufficient radial energy at an
+## outward step sends the ball back into the well.
+static func field_hit(hit: Dictionary, p: Vector2, d: Vector2) -> void:
+	for i in Track.WELLS.size():
+		var well: Dictionary = Track.WELLS[i]
+		var rel: Vector2 = well.center - p
+		var r: float = well.radius
+		if rel.length() > hit.distance + r:
+			continue
+		var side := rel.cross(d)
+		if absf(side) >= r:
+			continue
+		var along := rel.dot(d)
+		for j in range(1, SHELLS + 1):
+			var shell := r * j / SHELLS
+			var disc := shell * shell - side * side
+			if disc <= 0.:
+				continue
+			var chord := sqrt(disc)
+			var entering := along - chord > .0001
+			var t := along - chord if entering else along + chord
+			if t <= .0001 or t >= hit.distance:
+				continue
+			hit.kind = "field"
+			hit.distance = t
+			hit.normal = (p + d * t - well.center).normalized()
+			hit.delta_ev = (
+				well.depth * (2. * j - 1.) / (SHELLS * SHELLS) * (1. if entering else -1.)
+			)
+			hit.well = i
+			hit.edge = j == SHELLS
+
+
+static func well_at(p: Vector2) -> int:
+	for i in Track.WELLS.size():
+		if p.distance_to(Track.WELLS[i].center) < Track.WELLS[i].radius:
+			return i
+	return -1
+
+
+func shoot(initial: Vector2, loft_degrees := 0.) -> void:
 	if velocity != Vector2.ZERO or sunk or initial.is_zero_approx():
 		return
-	velocity = initial.limit_length(MAX_SPEED)
+	var angle := deg_to_rad(clampf(loft_degrees, 0., MAX_LOFT))
+	var launch := initial.limit_length(MAX_SPEED)
+	velocity = launch * cos(angle)
+	vertical_speed = launch.length() * sin(angle)
+	airborne = angle > 0.
+	altitude = 0.
+	full_power = launch.length() >= MAX_SPEED - .01
+	origin = position
 	strokes += 1
 	impacts.clear()
 	contacts.clear()
 	_pending.clear()
+	_segments = 0
 
 
 ## Swept disk vs. a circular bumper or the round join between two rails.
@@ -129,20 +211,8 @@ static func next_event(p: Vector2, d: Vector2, speed: float) -> Dictionary:
 				hit.kind = "boost"
 				hit.distance = t
 
-	# Adjacent spans are needed where a ball touches a corner before its
-	# centre reaches the seam. Inward normals work for angled banks too.
-	for j in range(maxi(0, i - 1), mini(i + 2, rows.size() - 1)):
-		for side in [-1., 1.]:
-			var start := Track.edge(rows[j], side)
-			var end := Track.edge(rows[j + 1], side)
-			var tangent := (end - start).normalized()
-			var n := Vector2(tangent.y, -tangent.x) * float(side)
-			rail_hit(hit, p, d, start, end, n)
-			circle_hit(hit, p, d, start, RADIUS, "rail")
-	if i == 0:
-		rail_hit(hit, p, d, Track.edge(a, -1), Track.edge(a, 1), Vector2.UP)
-	if i == rows.size() - 2:
-		rail_hit(hit, p, d, Track.edge(b, -1), Track.edge(b, 1), Vector2.DOWN)
+	banks(hit, p, d, i)
+	field_hit(hit, p, d)
 	for peg in Track.PEGS:
 		if absf(p.y - peg.y) <= hit.distance + peg.z + RADIUS:
 			circle_hit(hit, p, d, Vector2(peg.x, peg.y), RADIUS + peg.z, "bumper")
@@ -164,10 +234,125 @@ static func next_event(p: Vector2, d: Vector2, speed: float) -> Dictionary:
 	hit.speed = 0. if hit.kind == "stop" else sqrt(maxf(0, speed * speed - 2. * drag * dist))
 	hit.time = (speed - hit.speed) / drag
 	if hit.kind == "gate":
-		var g: Dictionary = GATES[hit.gate]
-		hit.at.y = g.z
-		hit.energy = energy(hit.speed * d.y)
-		hit.probability = transmission(hit.energy, g.ev, g.nm)
+		scatter(hit, hit.gate, hit.speed * d.y)
+	return hit
+
+
+static func banks(hit: Dictionary, p: Vector2, d: Vector2, i: int) -> void:
+	var rows := Track.SECTIONS
+	var a: Vector4 = rows[i]
+	var b: Vector4 = rows[i + 1]
+	# Adjacent spans are needed where a ball touches a corner before its
+	# centre reaches the seam. Inward normals work for angled banks too.
+	for j in range(maxi(0, i - 1), mini(i + 2, rows.size() - 1)):
+		for side in [-1., 1.]:
+			var start := Track.edge(rows[j], side)
+			var end := Track.edge(rows[j + 1], side)
+			var tangent := (end - start).normalized()
+			var n := Vector2(tangent.y, -tangent.x) * float(side)
+			rail_hit(hit, p, d, start, end, n)
+			circle_hit(hit, p, d, start, RADIUS, "rail")
+	if i == 0:
+		rail_hit(hit, p, d, Track.edge(a, -1), Track.edge(a, 1), Vector2.UP)
+	if i == rows.size() - 2:
+		rail_hit(hit, p, d, Track.edge(b, -1), Track.edge(b, 1), Vector2.DOWN)
+
+
+## Exact time when a descending parabola reaches a local plane.
+static func fall_time(height: float, up: float) -> float:
+	var disc := up * up + 2. * GRAVITY * height
+	return (up + sqrt(disc)) / GRAVITY if disc >= 0. else -1.
+
+
+static func clearance(hit: Dictionary, t: float) -> float:
+	return hit.h0 + hit.relative_up * t - .5 * GRAVITY * t * t
+
+
+static func flight_event(p: Vector2, v: Vector2, h: float, up: float) -> Dictionary:
+	var speed := v.length()
+	var d := v.normalized()
+	var i := Track.span(p.y, d.y)
+	var a: Vector4 = Track.SECTIONS[i]
+	var b: Vector4 = Track.SECTIONS[i + 1]
+	var ground_rate := -v.y * (b.w - a.w) / (b.x - a.x)
+	var rel := up - ground_rate
+	var hit := {
+		"kind": "land",
+		"h0": h,
+		"relative_up": rel,
+		"time": maxf(0., fall_time(h, rel)),
+		"speed": speed,
+		"drag": 0.,
+		"gate": -1,
+		"air": true,
+		"up": up
+	}
+	if absf(v.y) > EPS:
+		var edge := a if v.y > 0 else b
+		var t := (-edge.x - p.y) / v.y
+		if t > EPS and t < hit.time:
+			hit.time = t
+			hit.kind = (
+				"seam" if edge.x > Track.SECTIONS[0].x and edge.x < Track.SECTIONS[-1].x else "out"
+			)
+		for j in GATES.size():
+			var g: Dictionary = GATES[j]
+			t = (g.z - p.y) / v.y
+			var x := p.x + v.x * t
+			if t > EPS and t < hit.time and x >= g.lo and x <= g.hi:
+				hit.time = t
+				hit.gate = j
+				hit.kind = "clear" if clearance(hit, t) > Track.GATE_TOP else "gate"
+
+	# A low chip can still bank off a rail or a bumper. A high drive
+	# may cross open space and rejoin the fairway before touchdown.
+	var side_hit := {"distance": hit.time * speed}
+	banks(side_hit, p, d, i)
+	if side_hit.has("normal"):
+		var t: float = side_hit.distance / speed
+		if clearance(hit, t) < Track.RAIL_TOP:
+			hit.kind = "rail"
+			hit.normal = side_hit.normal
+			hit.time = t
+	for peg in Track.PEGS:
+		var center := Vector2(peg.x, peg.y)
+		var radius: float = peg.z + RADIUS
+		if center.distance_to(p) > speed * hit.time + radius:
+			continue
+		var wall := {"distance": hit.time * speed}
+		circle_hit(wall, p, d, center, radius, "bumper")
+		var top: float = Track.height(peg.y) + Track.PEG_TOP
+		var dy: float = Track.height(p.y) + h - top
+		if wall.has("normal"):
+			var t: float = wall.distance / speed
+			if dy + up * t - .5 * GRAVITY * t * t < 0.:
+				hit.kind = "bumper"
+				hit.normal = wall.normal
+				hit.time = t
+		var touch := fall_time(dy, up)
+		if touch > EPS and touch < hit.time and center.distance_to(p + v * touch) < radius:
+			hit.kind = "cap"
+			hit.time = touch
+	hit.at = p + v * hit.time
+	hit.h1 = maxf(0., clearance(hit, hit.time))
+	hit.vy = up - GRAVITY * hit.time
+	if hit.kind == "gate":
+		scatter(hit, hit.gate, v.y)
+	elif hit.kind == "clear":
+		hit.at.y = GATES[hit.gate].z
+	elif hit.kind == "cap":
+		hit.vy = maxf(2.4, absf(hit.vy) * .57)
+	elif hit.kind == "land":
+		hit.h1 = 0.
+		if not Track.on_course(hit.at, RADIUS - .0001):
+			hit.kind = "out"
+		else:
+			# Bounce on the local incline. The last small hop turns into roll.
+			var rebound: float = (ground_rate - hit.vy) * .30
+			hit.vy = ground_rate * .75 + rebound if rebound > 1.35 else 0.
+			hit.settled = rebound <= 1.35
+			if hit.settled and hit.at.distance_to(CUP) < CAPTURE and speed * .75 <= LIP_SPEED:
+				hit.kind = "cup"
 	return hit
 
 
@@ -181,59 +366,89 @@ static func outgoing(hit: Dictionary, d: Vector2) -> Vector2:
 		"gate":
 			if not hit.passed:
 				v.y = -v.y
-		"seam":
+		"field":
+			var n: Vector2 = hit.normal
+			var normal := v.dot(n)
+			var square: float = normal * normal + hit.delta_ev / energy(1.)
+			if square <= 0:
+				hit.reflected = true
+				return v.bounce(n)
+			v += n * (signf(normal) * sqrt(square) - normal)
+		"land":
+			v *= .75
+		"cap":
+			v *= .91
+		"seam", "clear":
 			pass
 		_:
 			return Vector2.ZERO
 	return v
 
 
-static func preview(start: Vector2, initial: Vector2) -> Array[Dictionary]:
+func segment() -> Dictionary:
+	if airborne:
+		return flight_event(position, velocity, altitude, vertical_speed)
+	return next_event(position, velocity.normalized(), velocity.length())
+
+
+func resolve(hit: Dictionary, predicting: bool) -> void:
+	position = hit.at
+	if hit.kind == "gate":
+		hit.passed = predicting or rng.randf() < hit.probability
+		contacts.append(hit)
+	velocity = outgoing(hit, _initial.normalized())
+	if airborne:
+		altitude = hit.h1
+		vertical_speed = hit.vy
+		if hit.get("settled", false) or velocity == Vector2.ZERO:
+			airborne = false
+			altitude = 0.
+			vertical_speed = 0.
+	if hit.kind == "out":
+		position = origin
+	if hit.kind == "cup":
+		sunk = true
+		position = CUP
+	if (
+		hit.kind not in ["stop", "seam", "cup", "gate", "field"]
+		or (hit.kind == "field" and hit.edge)
+	):
+		impacts.append(hit)
+	_segments += 1
+	if _segments >= MAX_SEGMENTS or velocity.length() < EPS:
+		velocity = Vector2.ZERO
+
+
+static func preview(start: Vector2, initial: Vector2, loft_degrees := 0.) -> Array[Dictionary]:
 	var route: Array[Dictionary] = []
-	var p := start
-	var v := initial.limit_length(MAX_SPEED)
-	for bounce in 48:
-		if v.length() < EPS:
-			break
-		var hit := next_event(p, v.normalized(), v.length())
-		hit.passed = true  # conditional on passing earlier gates
+	var sim := new()
+	sim.position = start
+	sim.shoot(initial, loft_degrees)
+	while sim.velocity != Vector2.ZERO:
+		sim._initial = sim.velocity
+		var hit: Dictionary = sim.segment()
+		sim.resolve(hit, true)
 		route.append(hit)
-		p = hit.at
-		v = outgoing(hit, v.normalized())
 	return route
 
 
 func advance(delta: float) -> void:
-	var events := 0
-	while delta > 0.0 and velocity != Vector2.ZERO:
-		events += 1
-		if events > 64:
-			velocity = Vector2.ZERO
-			break
-		# Integrate each segment from its original state to avoid accumulating
-		# float error or skipping a contact near a frame boundary.
+	while delta > 0. and velocity != Vector2.ZERO:
 		if _pending.is_empty():
 			_initial = velocity
 			_start = position
-			_elapsed = 0.0
-			_pending = next_event(position, velocity.normalized(), velocity.length())
-		var d := _initial.normalized()
-		var speed := _initial.length()
+			_elapsed = 0.
+			_pending = segment()
 		var hit := _pending
 		_elapsed += delta
 		if _elapsed < hit.time:
-			position = _start + d * (speed - 0.5 * hit.drag * _elapsed) * _elapsed
-			velocity = d * maxf(0.0, speed - hit.drag * _elapsed)
+			var d := _initial.normalized()
+			position = _start + d * (_initial.length() - .5 * hit.drag * _elapsed) * _elapsed
+			velocity = d * maxf(0., _initial.length() - hit.drag * _elapsed)
+			if airborne:
+				altitude = maxf(0., clearance(hit, _elapsed))
+				vertical_speed = hit.up - GRAVITY * _elapsed
 			break
 		delta = _elapsed - hit.time
 		_pending = {}
-		position = hit.at
-		if hit.kind == "cup":
-			sunk = true
-			position = CUP
-		if hit.kind == "gate":
-			hit.passed = rng.randf() < hit.probability
-			contacts.append(hit)
-		if hit.kind in ["rail", "bumper", "boost"]:
-			impacts.append(hit)
-		velocity = outgoing(hit, d)
+		resolve(hit, false)

@@ -24,7 +24,7 @@ const SECTIONS := [
 ]
 const GATES := [
 	{"z": -10., "lo": -5., "hi": 1.5, "ev": 1.05, "nm": .21},
-	{"z": -40., "lo": 11.8, "hi": 20., "ev": .90, "nm": .25},
+	{"z": -40., "lo": 11.8, "hi": 20., "ev": .90, "nm": .25, "gap": .52},
 	{"z": -88., "lo": -3.5, "hi": 3.7, "ev": 1.20, "nm": .22},
 	{"z": -122., "lo": -1.4, "hi": 5., "ev": .78, "nm": .28}
 ]
@@ -45,6 +45,17 @@ const PEGS := [
 	Vector3(2.5, -128, .95),
 	Vector3(-3.6, -131, .84)
 ]
+# Attractive surface potentials. Depth is in eV and radius in course metres.
+const WELLS := [
+	{"center": Vector2(-1.4, -6.2), "radius": 2.30, "depth": .32},
+	{"center": Vector2(16.5, -36.6), "radius": 2.45, "depth": .42},
+	{"center": Vector2(-6.8, -100.2), "radius": 1.95, "depth": .28},
+	{"center": Vector2(2.4, -132), "radius": 1.95, "depth": .25},
+]
+const GATE_TOP := 1.075
+const RAIL_TOP := .35
+const PEG_TOP := .765
+
 const BOOST_Z := -57.
 const BOOST_X := 14.
 const BOOST_HALF := 1.25
@@ -111,3 +122,17 @@ static func zone(z: float) -> String:
 	if z > -113:
 		return "Switchback"
 	return "Summit Green"
+
+
+static func on_course(p: Vector2, margin := 0.) -> bool:
+	if -p.y < SECTIONS[0].x + margin or -p.y > SECTIONS[-1].x - margin:
+		return false
+	var row := section(p.y)
+	var i := span(p.y)
+	for j in range(maxi(0, i - 1), mini(SECTIONS.size() - 1, i + 2)):
+		for side in [-1, 1]:
+			var a := edge(SECTIONS[j], side)
+			var b := edge(SECTIONS[j + 1], side)
+			if Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) < margin:
+				return false
+	return absf(p.x - row.y) <= row.z

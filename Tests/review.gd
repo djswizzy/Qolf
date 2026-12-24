@@ -20,6 +20,10 @@ func record() -> void:
 	await frames(45)
 	app.action("play")
 	await frames(40)
+	if "--flight" in OS.get_cmdline_user_args():
+		await flight()
+		quit()
+		return
 	for i in Route.TARGETS.size():
 		await frames(17)
 		var launch := Route.launch(app.game.position, i)
@@ -44,3 +48,27 @@ func record() -> void:
 	await frames(61)
 	print("Review finished at ", app.game.strokes, " strokes. Sunk = ", app.game.sunk)
 	quit(0 if app.game.sunk else 1)
+
+
+## A continuous three-shot demonstration. The seed makes re-recordings repeatable.
+func flight() -> void:
+	app.game.rng.seed = 427
+	for shot in [[7., 0., 0.], [19., 60., .414], [10.921, 0., -.225]]:
+		await frames(39)
+		var start: float = app.direction.angle()
+		var end := Vector2.UP.rotated(shot[2]).angle()
+		for j in 39:
+			var f := smoothstep(0., 1., float(j + 1) / 39.)
+			app.direction = Vector2.RIGHT.rotated(lerp_angle(start, end, f))
+			app.loft = 5. * roundf(f * shot[1] / 5.)
+			await process_frame
+		var initial: float = app.speed
+		for j in 42:
+			app.speed = lerpf(initial, shot[0], smoothstep(0., 1., float(j + 1) / 42.))
+			await process_frame
+		await frames(41)
+		app.strike()
+		while app.game.velocity != Vector2.ZERO:
+			await process_frame
+		print("Shot ", app.game.strokes, " at ", app.game.position, " gates ", app.game.contacts)
+	await frames(30)

@@ -19,13 +19,17 @@ var best := 0
 var options := {"guide": true, "motion": true, "sound": true, "fullscreen": false}
 var direction := Vector2.UP
 var speed := 11.5
+var loft := 0.
+var drag_loft := 0.
+var _preview_key := Vector4.INF
+var _preview_loft := -1.
 var dragging := false
 var orbiting := false
 var drag_origin := Vector2.ZERO
 var drag_pointer := Vector2.ZERO
 var drag_direction := Vector2.UP
 var drag_speed := 0.
-const SCORE_KEY := "first_light_long"
+const SCORE_KEY := "first_light_flight"
 var route: Array[Dictionary] = []
 var report := ""
 var timer := 0.0
@@ -73,12 +77,23 @@ func goto(target: String) -> void:
 
 func action(id: String) -> void:
 	match id:
+		"higher", "lower", "flat":
+			if game.velocity == Vector2.ZERO and page == "playing":
+				loft = (
+					0.
+					if id == "flat"
+					else clampf(loft + (5. if id == "higher" else -5.), 0., Rules.MAX_LOFT)
+				)
 		"shoot":
 			strike()
 		"play":
 			game = Rules.new()
 			direction = Vector2.UP
 			speed = 11.5
+			loft = 0.
+			course.burst_time = 1.
+			course.surge = 0.
+			course.aim_lift = 0.
 			timer = 0.
 			course.pulses.fill(0.)
 			course.yaw = 0.
@@ -113,6 +128,14 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if (
+		event is InputEventKey
+		and event.pressed
+		and page == "playing"
+		and event.keycode in [KEY_E, KEY_Q, KEY_0]
+	):
+		action({KEY_E: "higher", KEY_Q: "lower", KEY_0: "flat"}[event.keycode])
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			match page:
@@ -175,6 +198,7 @@ func _input(event: InputEvent) -> void:
 				drag_pointer = event.position
 				drag_direction = direction
 				drag_speed = speed
+				drag_loft = loft
 				speed = 0.
 			elif not event.pressed and dragging:
 				target(event.position)
@@ -189,6 +213,7 @@ func cancel_drag() -> void:
 	if dragging:
 		direction = drag_direction
 		speed = drag_speed
+		loft = drag_loft
 		dragging = false
 
 
@@ -202,17 +227,23 @@ func target(pixel: Vector2) -> void:
 
 func strike() -> void:
 	if game.velocity.is_zero_approx() and speed > .6 and not game.sunk:
-		game.shoot(direction * speed)
+		game.shoot(direction * speed, loft)
+		course.launch(game)
 		timer = 0.
-		effect("putt")
+		effect("putt", .72 if game.full_power else 1.)
+		if game.full_power:
+			effect("pass", .66)
+			report = "Full power"
+			timer = .72
 
 
-func effect(id: String) -> void:
+func effect(id: String, pitch := 1.) -> void:
 	if not options.sound:
 		return
 	var player := AudioStreamPlayer.new()
 	add_child(player)
 	player.stream = SOUNDS[id]
+	player.pitch_scale = pitch
 	player.volume_db = -12. if id != "putt" else -5.
 	player.finished.connect(player.queue_free)
 	player.play()
@@ -221,7 +252,9 @@ func effect(id: String) -> void:
 func _process(dt: float) -> void:
 	course.reduced = not options.motion
 	var menu := page == "home" or (page in ["settings", "guide_menu"] and back_to == "home")
-	route.clear()
+	if page != "playing" or game.velocity != Vector2.ZERO:
+		route.clear()
+		_preview_key = Vector4.INF
 	if page == "playing":
 		timer = maxf(timer - dt, 0.)
 		if game.velocity == Vector2.ZERO:
@@ -239,14 +272,36 @@ func _process(dt: float) -> void:
 					direction = Vector2.UP
 				direction = direction.rotated(step * turn * 1.35).normalized()
 				speed = clampf(speed + power * step * 4.2, .65, Rules.MAX_SPEED)
-			route = Rules.preview(game.position, direction * speed)
+			var initial := direction * speed
+			var key := Vector4(game.position.x, game.position.y, initial.x, initial.y)
+			if key != _preview_key or loft != _preview_loft:
+				route = Rules.preview(game.position, initial, loft)
+				_preview_key = key
+				_preview_loft = loft
 		else:
 			var prev := game.contacts.size()
 			var collisions := game.impacts.size()
 			game.advance(dt)
 			for i in range(collisions, game.impacts.size()):
 				var hit: Dictionary = game.impacts[i]
-				if hit.kind == "boost":
+				if hit.kind == "out":
+					report = "Out of bounds   /   Shot reset"
+					timer = 2.
+					effect("bounce", .72)
+				elif hit.kind == "field":
+					report = (
+						"Attractive well"
+						if hit.delta_ev > 0
+						else ("Bound" if hit.get("reflected", false) else "Well escaped")
+					)
+					timer = .88
+				elif hit.kind == "clear":
+					report = "Cleared gate %d" % (hit.gate + 1)
+					timer = .95
+				elif hit.kind in ["land", "cap"]:
+					if absf(hit.up) > 2.:
+						effect("putt", .85)
+				elif hit.kind == "boost":
 					report = "Skybridge boost"
 					timer = 1.4
 					effect("pass")
@@ -260,6 +315,8 @@ func _process(dt: float) -> void:
 				var outcome := "Reflected"
 				if hit.passed:
 					outcome = "Tunneled" if hit.energy < Rules.GATES[hit.gate].ev else "Transmitted"
+					if Rules.GATES[hit.gate].has("gap") and hit.probability > .98:
+						outcome = "Resonance"
 				report = "%s   /   %.0f%% pass chance" % [outcome, hit.probability * 100.]
 			if game.sunk:
 				effect("cup")
@@ -269,9 +326,15 @@ func _process(dt: float) -> void:
 					save()
 				goto("won")
 			elif game.velocity == Vector2.ZERO:
+				loft = 0.
+				if Rules.well_at(game.position) >= 0:
+					report = "In a well   /   Loft to escape"
+					timer = 2.
 				direction = Rules.Track.facing(game.position)
 				var distance := game.position.distance_to(Rules.CUP)
 				speed = minf(11.5, sqrt(2. * Rules.DRAG * distance) * .94)
 	var frozen := page == "pause" or (page in ["settings", "guide_menu"] and back_to == "pause")
+	course.charged = page == "playing" and speed >= Rules.MAX_SPEED - .01
+	course.loft = loft if not menu else 0.
 	course.update_scene(0. if frozen else dt, game, menu, route if options.guide else [], direction)
 	hud.queue_redraw()

@@ -30,7 +30,7 @@ func _init() -> void:
 	var normal := R.next_event(Vector2(0, -9), Vector2.UP, 9.)
 	var oblique := R.next_event(Vector2(0, -9), Vector2(.6, -.8), 9.)
 	check(normal.probability > oblique.probability, "oblique incidence")
-	var first := R.preview(R.TEE, Vector2.UP * 11.5)[0]
+	var first: Dictionary = R.preview(R.TEE, Vector2.UP * 11.5).filter(func(h): return h.kind == "gate")[0]
 	check(first.kind == "gate" and first.energy < R.energy(11.5), "drag before gate")
 	var sample := R.new()
 	sample.rng.seed = 1289
@@ -77,6 +77,46 @@ func _init() -> void:
 	fast.shoot(Vector2.UP * 11.)
 	fast.advance(.13)
 	check(not fast.sunk and fast.position.y < R.CUP.y, "fast ball rolls over cup")
+	var well: Dictionary = R.Track.WELLS[0]
+	var soft := R.preview(R.TEE, Vector2.UP * 7.)
+	check(R.well_at(soft.back().at) == 0, "soft shot captured")
+	var escape := R.preview(well.center, Vector2.RIGHT * 10.)
+	check(R.well_at(escape.back().at) < 0, "well escape")
+	var bending := R.preview(R.TEE, Vector2.UP * 11.5)
+	check(bending.any(func(h): return h.kind == "field" and h.at.x < -.3), "well bends putt")
+	# Collapsing the gap must recover a single twice-as-wide barrier.
+	for e in [.05, .4, .9, 1.1, 2.5]:
+		var joined := R.gate_probability(e, {"ev": .9, "nm": .25, "gap": 0.})
+		check(absf(joined - R.transmission(e, .9, .5)) < .000001, "zero-gap limit")
+	var peak := R.gate_probability(.391, R.GATES[1])
+	check(peak > .9999 and R.gate_probability(.6, R.GATES[1]) < .65, "sub-barrier resonance")
+	var chip := R.new()
+	chip.shoot(Vector2.UP * 10., 30.)
+	chip.advance(.4)
+	check(
+		chip.airborne and absf(chip.altitude - (5. * .4 - .5 * R.GRAVITY * .16)) < .0001,
+		"ballistic height"
+	)
+	check(absf(chip.position.y + sqrt(75.) * .4) < .0001, "horizontal launch component")
+	chip.advance(10.)
+	check(chip.impacts.any(func(h): return h.kind == "land") and not chip.airborne, "touchdown")
+	var low := R.preview(R.TEE, Vector2.UP * R.MAX_SPEED, 10.)
+	var high := R.preview(R.TEE, Vector2.UP * R.MAX_SPEED, 15.)
+	check(low[0].kind == "gate" and low[0].energy < R.energy(R.MAX_SPEED), "low shot sees gate")
+	check(high[0].kind == "clear" and high[0].h1 > R.Track.GATE_TOP, "high shot clears gate")
+	var miss := R.new()
+	miss.shoot(Vector2.RIGHT * 19., 45.)
+	miss.advance(12.)
+	check(
+		miss.position == R.TEE and miss.strokes == 1 and miss.impacts.back().kind == "out",
+		"miss resets"
+	)
+	var drive := R.new()
+	drive.shoot(Vector2.UP.rotated(.39) * R.MAX_SPEED, 45.)
+	drive.advance(1.38)
+	check(drive.full_power and drive.altitude > 9., "full-power drive")
+	drive.advance(12.)
+	check(drive.position.y < -35. and not drive.airborne, "cuts across dogleg")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2273
 	var a := R.new()
@@ -89,10 +129,11 @@ func _init() -> void:
 			b.rng.seed = 2087 + i
 		var v := (
 			R.Track.facing(a.position).rotated(rng.randf_range(-1.25, 1.25))
-			* rng.randf_range(4., 13.5)
+			* rng.randf_range(2., R.MAX_SPEED)
 		)
-		a.shoot(v)
-		b.shoot(v)
+		var loft: float = 0. if i % 2 == 0 else rng.randf_range(1., 60.)
+		a.shoot(v, loft)
+		b.shoot(v, loft)
 		a.advance(20.)
 		for j in 600:
 			b.advance(.017)
@@ -112,7 +153,9 @@ func _init() -> void:
 				a.position.y <= 3.811
 				and a.position.y >= -138.811
 				and absf(a.position.x - row.y) <= row.z - .188
-				and a.impacts.size() < 20
+				and a.impacts.size() < 30
+				and not a.airborne
+				and a._segments < R.MAX_SEGMENTS
 			),
 			"rail containment at shot %d" % i
 		)

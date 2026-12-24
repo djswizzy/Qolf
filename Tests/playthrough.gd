@@ -84,6 +84,57 @@ func play() -> void:
 	mouse(origin + Vector2(50, -50), true, MOUSE_BUTTON_RIGHT)
 	mouse(origin, false)
 	check(not app.dragging and app.game.strokes == 0, "cancel putt")
+	click("higher")
+	check(app.loft == 5., "loft button")
+	key(KEY_0)
+	check(app.loft == 0., "reset loft")
+	for i in 12:
+		key(KEY_E)
+	key(KEY_Q)
+	check(app.loft == 55., "loft keyboard")
+	key(KEY_0)
+	# Exercise the same three player inputs used by the flight review.
+	app.game.rng.seed = 427
+	for shot in [[7., 0., 0.], [19., 60., .414], [10.921, 0., -.225]]:
+		for i in int(shot[1] / 5.):
+			key(KEY_E)
+		var target := Vector2.UP.rotated(shot[2])
+		var pixels := Vector2(
+			app.direction.angle_to(target) / .004, -265. * shot[0] / Rules.MAX_SPEED
+		)
+		mouse(origin, true)
+		mouse(origin + pixels, false)
+		for j in 650:
+			if app.game.velocity == Vector2.ZERO:
+				break
+			app._process(1. / 60.)
+			var ball: Vector3 = app.course.electron.position
+			var camera = app.course.camera
+			check(
+				(
+					not camera.is_position_behind(ball)
+					and root.get_visible_rect().has_point(camera.unproject_position(ball))
+				),
+				"flight framing"
+			)
+		if app.game.strokes == 1:
+			check(Rules.well_at(app.game.position) == 0, "well captured the first shot")
+		elif app.game.strokes == 2:
+			check(
+				app.game.full_power and app.game.position.y < -29. and app.loft == 0.,
+				"max loft escape and reset"
+			)
+		else:
+			check(
+				(
+					app.game.contacts.size() == 1
+					and app.game.contacts[0].gate == 1
+					and app.game.contacts[0].probability > .99
+				),
+				"resonance by drag"
+			)
+	app.action("play")
+	await screen("fresh")
 	for i in Route.TARGETS.size():
 		var impulse := Route.launch(app.game.position, i)
 		var angle: float = app.direction.angle_to(impulse)
