@@ -30,6 +30,7 @@ var loft := 0.
 var drag_loft := 0.
 var _preview_key := Vector4.INF
 var _preview_loft := -1.
+var sliding := false
 var dragging := false
 var orbiting := false
 var drag_origin := Vector2.ZERO
@@ -75,6 +76,7 @@ func save() -> void:
 func goto(target: String) -> void:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	cancel_drag()
+	sliding = false
 	orbiting = false
 	page = target
 	hud.focus = Track.index if page == "select" else 0
@@ -92,6 +94,7 @@ func start_hole(i: int) -> void:
 		remove_child(old)
 		old.queue_free()
 		add_child(course)
+	hud.details = false
 	game = Rules.new()
 	prepared = 0
 	_preview_key = Vector4.INF
@@ -127,6 +130,10 @@ func action(id: String) -> void:
 			if Track.index == 1 and page == "playing" and game.velocity == Vector2.ZERO:
 				prepared = (prepared + 1) % 4
 				_preview_key = Vector4.INF
+		"center":
+			if game.velocity == Vector2.ZERO:
+				cancel_drag()
+				direction = Track.facing(game.position)
 		"higher", "lower", "flat":
 			if game.velocity == Vector2.ZERO and page == "playing":
 				loft = (
@@ -146,6 +153,7 @@ func action(id: String) -> void:
 		"home", "pause", "playing":
 			goto(id)
 		"view":
+			sliding = false
 			course.top_view = not course.top_view
 		"quit":
 			get_tree().quit()
@@ -195,18 +203,27 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_TAB:
 			cancel_drag()
 			action("view")
-		elif event.keycode == KEY_SPACE and not dragging:
+		elif event.keycode == KEY_SPACE and not dragging and not sliding:
 			strike()
 		elif event.keycode == KEY_R and game.velocity == Vector2.ZERO:
-			cancel_drag()
-			direction = Track.facing(game.position)
+			action("center")
 	if event is InputEventMouseMotion:
 		hud.pointer(event.position)
-		if dragging:
+		if sliding:
+			hud.set_power(event.position.x)
+		elif dragging:
 			target(event.position)
 		elif orbiting and game.velocity == Vector2.ZERO:
 			direction = direction.rotated(event.relative.x * .005).normalized()
 	if not event is InputEventMouseButton:
+		return
+	if sliding:
+		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			hud.set_power(event.position.x)
+			sliding = false
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			sliding = false
+			speed = drag_speed
 		return
 	if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and hud.clicked(event.position):
 		return
@@ -215,6 +232,9 @@ func _input(event: InputEvent) -> void:
 	match event.button_index:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
+				if dragging:
+					action("higher" if event.button_index == MOUSE_BUTTON_WHEEL_UP else "lower")
+					return
 				course.zoom = clampf(
 					course.zoom + (-.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else .1),
 					.68,
@@ -301,7 +321,7 @@ func _process(dt: float) -> void:
 	if page == "playing":
 		timer = maxf(timer - dt, 0.)
 		if game.velocity == Vector2.ZERO:
-			if not dragging:
+			if not dragging and not sliding:
 				var step := dt * (.19 if Input.is_key_pressed(KEY_SHIFT) else 1.)
 				var turn := (
 					int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))

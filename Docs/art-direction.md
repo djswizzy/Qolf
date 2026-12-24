@@ -2,22 +2,22 @@
 
 **A miniature mountain resort built around a working physics experiment.** Keep the faceted silhouettes, floating greens and oversized skies. Give the objects close to the camera the finish of a carefully made model. Reserve the strongest light, motion and contrast for the electron and the next decision.
 
-## What the build looks like today
+## Materials in v0.5
 
 ![Spin Drift with a matched spin filter under the aurora](spin-drift.png)
 
-The new turf has fine grain, darker edges and a soft contact shadow beneath the electron. Each hole has a different light palette, horizon and gate symbol. The spin arrows stay legible against the ice-blue fairway. The repeated trees and hard white rails still draw the eye, particularly during a fast camera turn.
+The turf, rail wood and cloth now use scanned textures. The reflective ball, brass pole fittings and rail caps share a sunset panorama. The top-left prediction opens on click, and the aiming controls disappear on launch.
 
-## First pass to try on Bright Fringe
+## Next pass to try on Bright Fringe
 
 ![Bright Fringe with a two-way exit and a ringed planet](bright-fringe.png)
 
 Use the first 30 metres as the test scene. It puts the ball, gate, bumper, rail and skyline in one frame. Keep the collision geometry and camera fixed so we can compare equivalent shots.
 
-1. **Make the course feel built by hand.** Round the visible rail edges and bumper caps. Give the rail a satin finish, the impact band a soft rubber finish and the gate posts brushed metal collars. Darken contact points under bumpers and rails. A highlight should travel along the bevel as the camera turns.
+1. **Check the reflections at the first bumper.** Compare the sunset environment with a local reflection probe that includes the surrounding rails and islands. Check the highlight as the camera turns, and measure the cost on the Mac.
 2. **Let the player read the turn.** Pull the trees back on the inside of the first bend. Group them into uneven clusters. Place one observatory above the far bank, then lower the contrast of the distant islands. The ringed planet should sit in open sky when aiming at the first gate.
 3. **Show both outcomes on the turf.** Draw the first few metres of both possible paths from the interferometer. Make the likely branch solid and the alternate dashed. Tie their brightness to the odds while keeping the numeric readout. At contact, briefly light the chosen exit and fade the other one. With motion effects off, switch directly to the chosen exit.
-4. **Simplify the HUD in motion.** Keep the stroke count and map. Collapse the controls into a slim speed and height readout on launch. Restore the full aiming panel once the ball settles. Put just one gate prediction in focus and keep later encounters available on the map.
+4. **Check the compact controls.** Watch a first-time player use the slider and discover the expanded readings. Test a brief hover hint if the extra readings are hard to find.
 
 ## Give each hole a distinct silhouette
 

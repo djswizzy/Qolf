@@ -12,6 +12,8 @@ const PANEL := Color("061c30ef")
 var root
 var fonts := {}
 var buttons: Array[Dictionary] = []
+var power_rect := Rect2()
+var details := false
 var hover := -1
 var focus := 0
 var shade := GradientTexture2D.new()
@@ -99,6 +101,11 @@ func icon(id: String, p: Vector2, c: Color) -> void:
 		"pause":
 			for i in [-1, 1]:
 				draw_line(Vector2(5 * i, -10), Vector2(5 * i, 10), c, 5, true)
+		"center":
+			draw_arc(Vector2.ZERO, 8., 0., TAU, 24, c, 2., true)
+			for i in 4:
+				var d := Vector2.RIGHT.rotated(i * PI / 2.)
+				draw_line(d * 5., d * 12., c, 2., true)
 		"view":
 			draw_polyline(
 				PackedVector2Array(
@@ -134,7 +141,15 @@ func clicked(p: Vector2) -> bool:
 	var idx := hit_test(p)
 	if idx < 0:
 		return false
-	root.action(buttons[idx].id)
+	match buttons[idx].id:
+		"power":
+			root.sliding = true
+			root.drag_speed = root.speed
+			set_power(p.x)
+		"details":
+			details = not details
+		_:
+			root.action(buttons[idx].id)
 	return true
 
 
@@ -209,7 +224,7 @@ func _draw() -> void:
 				y - 159,
 				"01    Aim & launch",
 				"Drag up for power and sideways to aim. Release",
-				"to shoot. Right-click to cancel. Q / E adjusts loft."
+				"to shoot. Right-click to cancel. Use + or − for loft."
 			)
 			note(
 				x,
@@ -226,12 +241,12 @@ func _draw() -> void:
 				],
 				[
 					"Spin filters",
-					"Press F to match the arrows. A right angle gives",
+					"Click Spin to match the arrows. A right angle gives",
 					"50% odds. Opposite spins always bounce back."
 				],
 				[
 					"Interference",
-					"Use W / S to tune the exit odds. Dots follow the",
+					"Adjust power to tune exit odds. Dots follow the",
 					"likelier path. Pink on the map shows the other."
 				],
 				[
@@ -241,22 +256,8 @@ func _draw() -> void:
 				]
 			][Track.index]
 			note(x, y + 63, "03    " + tip[0], tip[1], tip[2])
-			label(
-				"A / D   Aim      W / S   Power      Shift   Fine control",
-				x,
-				y + 182,
-				19,
-				MINT,
-				550
-			)
-			label(
-				"Space   Hit     0   Flat     Tab   View      Esc   Pause",
-				x,
-				y + 211,
-				19,
-				MINT,
-				550
-			)
+			label("Right-drag to turn. Scroll while aiming to set loft.", x, y + 182, 19, MINT, 550)
+			label("Or set power with the slider and click Putt.", x, y + 211, 19, MINT, 550)
 			button("back", "Back", x, y + 258)
 		"settings":
 			label("P R E F E R E N C E S", x, y - 233, 16, MINT, 700)
@@ -442,114 +443,174 @@ func draw_map() -> void:
 	label("%.0f m left" % Track.to_pin(root.game.position), size.x - 106, 469, 17, PAPER, 600, true)
 
 
+func set_power(x: float) -> void:
+	var fraction := clampf((x - power_rect.position.x) / power_rect.size.x, 0., 1.)
+	root.speed = lerpf(.65, Rules.MAX_SPEED, fraction)
+
+
 func play_hud(w: float, h: float) -> void:
-	panel(Rect2(36, 34, 321, 82), PANEL)
-	icon("flag", Vector2(70, 75), MINT)
-	label("%02d   /   PAR %d" % [Track.index + 1, Track.current.par], 96, 66, 15, MINT, 700)
-	label(Track.zone(root.game.position.y), 96, 96, 24, PAPER, 650)
-	draw_line(Vector2(246, 51), Vector2(246, 99), Color("ffffff40"), 1)
-	label("SHOTS", 302, 66, 14, SOFT, 600, true)
-	label(str(root.game.strokes), 302, 97, 28, PAPER, 750, true)
-	for i in 2:
-		var r := Rect2(w - 164 + i * 70, 34, 58, 58)
-		var id := "view" if i == 0 else "pause"
-		var active: bool = register(r, id) or (i == 0 and root.course.top_view)
-		panel(r, MINT if active else PANEL)
-		icon(id, r.get_center(), INK if active else PAPER)
-	draw_map()
-	if root.timer > 0:
-		panel(Rect2(w * .5 - 179, 42, 358, 53), PANEL)
-		label(root.report, w * .5, 76, 20, MINT, 600, true)
 	var moving: bool = root.game.velocity != Vector2.ZERO
-	var air: bool = root.game.airborne
-	var speed: float = (
-		sqrt(root.game.velocity.length_squared() + root.game.vertical_speed ** 2)
-		if moving
-		else root.speed
+	var score := Rect2(24, 24, 311, 46)
+	panel(score, PANEL, 23)
+	icon("flag", Vector2(49, 47), MINT)
+	label("%02d   /   Par %d" % [Track.index + 1, Track.current.par], 68, 53, 17, PAPER, 650)
+	label(
+		"%d shot%s" % [root.game.strokes, "" if root.game.strokes == 1 else "s"],
+		212,
+		53,
+		16,
+		MINT,
+		650,
+		true
 	)
-	var hot: bool = root.game.full_power if moving else speed >= Rules.MAX_SPEED - .01
-	var accent := Course.GOLD if hot else MINT
-	var x := w * .5 - 326.
-	panel(Rect2(x, h - 121, 652, 94), PANEL, 18)
-	var mode := ("FLIGHT" if air else "ROLL") if moving else ("MAX" if hot else "POWER")
-	label(mode, x + 22, h - 81, 15, accent, 800)
-	label("%.1f m/s" % speed, x + 104, h - 81, 20, PAPER, 600)
-	label("%.2f eV" % Rules.energy(speed), x + 209, h - 81, 20, PAPER, 600)
-	panel(Rect2(x + 22, h - 63, 282, 11), Color("345366"), 5)
-	if speed > .25:
-		panel(Rect2(x + 22, h - 63, 282 * minf(1., speed / Rules.MAX_SPEED), 11), accent, 5)
-	for i in range(1, 10):
-		var tx := x + 22 + 28.2 * i
-		draw_line(Vector2(tx, h - 63), Vector2(tx, h - 52), INK, 2.)
-	draw_line(Vector2(x + 325, h - 102), Vector2(x + 325, h - 46), Color("ffffff33"), 1.)
-	if moving:
-		label("HEIGHT", x + 417, h - 85, 15, accent, 700, true)
-		label("%.1f m" % root.game.altitude, x + 417, h - 53, 25, PAPER, 700, true)
-	else:
-		label("LOFT", x + 417, h - 87, 14, SOFT, 700, true)
-		label("%d°" % int(root.loft), x + 417, h - 54, 26, accent, 700, true)
-		for i in 2:
-			var r := Rect2(x + 342 + i * 108, h - 92, 42, 42)
-			var over: bool = not root.dragging and register(r, "lower" if i == 0 else "higher")
-			panel(r, accent if over else Color("24465b"), 11)
-			label(
-				"−" if i == 0 else "+",
-				r.get_center().x,
-				r.get_center().y + 8.,
-				25,
-				INK if over else PAPER,
-				600,
-				true
-			)
-	var shot := Rect2(x + 510, h - 102, 122, 56)
-	if not moving and not root.dragging:
-		panel(shot, PAPER if register(shot, "shoot") else accent, 11)
-		label(
-			"Launch" if root.loft > 0. else "Putt", shot.get_center().x, h - 66, 22, INK, 700, true
-		)
-	else:
-		label(
-			"Release" if not moving else "In play",
-			shot.get_center().x,
-			h - 67,
-			20,
-			accent,
-			600,
-			true
-		)
+	label("%.0f m" % Track.to_pin(root.game.position), 291, 53, 16, SOFT, 500, true)
+	for i in 3:
+		if moving and i == 0:
+			continue
+		var r := Rect2(w - 178 + i * 54, 24, 46, 46)
+		var id: String = ["center", "view", "pause"][i]
+		var over := register(r, id)
+		var active: bool = over or (id == "view" and root.course.top_view)
+		panel(r, MINT if active else PANEL, 23)
+		icon(id, r.get_center(), INK if active else PAPER)
+		if over:
+			var hint: String = [
+				"Reset aim", "Chase view" if root.course.top_view else "View map", "Pause"
+			][i]
+			panel(Rect2(w - 154, 77, 130, 30), PANEL)
+			label(hint, w - 89, 98, 15, PAPER, 550, true)
+	if root.course.top_view:
+		draw_map()
+	if root.timer > 0:
+		panel(Rect2(w * .5 - 165, 24, 330, 44), PANEL, 22)
+		label(root.report, w * .5, 53, 18, MINT, 600, true)
 	if moving:
 		return
-	predictions(w)
+	if not root.route.is_empty() and root.route.back().kind == "out":
+		panel(Rect2(w * .5 - 132, 79, 264, 38), Color("782d32f5"), 19)
+		label("Out of bounds on landing", w * .5, 104, 17, PAPER, 650, true)
+	forecast()
+	var hot: bool = root.speed >= Rules.MAX_SPEED - .01
+	var accent := Course.GOLD if hot else MINT
+	var spin := Track.index == 1
+	var width := 504. + (104. if spin else 0.)
+	var x := (w - width) * .5
+	var y := h - 54.
 	if root.dragging:
+		panel(Rect2(w * .5 - 121, y - 22, 242, 44), PANEL, 22)
+		label(
+			(
+				"%.1f m/s    ·    %.2f eV    ·    %d°"
+				% [root.speed, Rules.energy(root.speed), root.loft]
+			),
+			w * .5,
+			y + 6,
+			17,
+			accent,
+			650,
+			true
+		)
 		draw_line(root.drag_origin, root.drag_pointer, Color("ffffff9b"), 2., true)
 		draw_circle(root.drag_origin, 6., accent, false, 2., true)
-	elif Track.index > 0 and (root.game.strokes < 3 or Track.index == 1):
-		var rect := Rect2(36, h - 115, 304, 84)
-		var over := Track.index == 1 and register(rect, "spin")
-		panel(rect, Color("19495b") if over else PANEL)
-		match Track.index:
-			1:
-				arrow(Vector2(74, h - 73), root.prepared, Track.current.accent)
-				label("F    Change spin", 110, h - 81, 19, PAPER, 650)
-				label("Match the gate arrows", 110, h - 54, 16, Track.current.accent)
-			2:
-				label("Tune power to steer", 54, h - 81, 19, PAPER, 650)
-				label("Pink map line shows the other exit", 54, h - 54, 16, Track.current.accent)
-			3:
-				label("Energy exchange", 54, h - 81, 19, PAPER, 650)
-				label("Gold adds speed. Blue brakes.", 54, h - 54, 17, Track.current.accent)
-	elif root.game.strokes < 3:
-		panel(Rect2(36, h - 115, 304, 84), Color("071d32dc"))
-		label("Drag up to hit, sideways to aim", 54, h - 81, 18, PAPER, 600)
-		label("Q / E   Loft     0   Flat     Tab   View", 54, h - 54, 16, MINT)
+		return
+	panel(Rect2(x, y - 31, width, 62), PANEL, 31)
+	x += 22.
+	power_rect = Rect2(x, y - 19, 193, 38)
+	var over := register(power_rect, "power")
+	var fraction := inverse_lerp(.65, Rules.MAX_SPEED, root.speed)
+	label("%.1f m/s" % root.speed, x, y - 2, 16, PAPER, 650)
+	label("%.2f eV" % Rules.energy(root.speed), x + 125, y - 2, 15, SOFT, 550)
+	panel(Rect2(x, y + 9, 193, 5), Color("38546b"), 3)
+	panel(Rect2(x, y + 9, 193 * fraction, 5), accent, 3)
+	draw_circle(
+		Vector2(x + 193 * fraction, y + 11.5),
+		8. if over or root.sliding else 6.,
+		accent,
+		true,
+		-1.,
+		true
+	)
+	x += 211
+	for i in 3:
+		var id: String = ["lower", "flat", "higher"][i]
+		var r := Rect2(x, y - 21, 60 if i == 1 else 40, 42)
+		var active := register(r, id)
+		if active:
+			panel(r, Color("284459"), 19)
+		if i == 1:
+			label("LOFT", r.get_center().x, y - 5, 11, SOFT, 650, true)
+			label("%d°" % int(root.loft), r.get_center().x, y + 15, 18, accent, 650, true)
+		else:
+			label("−" if i == 0 else "+", r.get_center().x, y + 7, 23, PAPER, 600, true)
+		x += r.size.x
+	if spin:
+		var r := Rect2(x + 4, y - 21, 96, 42)
+		panel(r, Color("36516b") if register(r, "spin") else Color("1b394f"), 21)
+		label("Spin", x + 16, y + 6, 17, PAPER, 650)
+		arrow(Vector2(x + 76, y), root.prepared, Track.current.accent)
+		x += 104.
+	var shot := Rect2(x + 9, y - 22, 112, 44)
+	panel(shot, PAPER if register(shot, "shoot") else accent, 22)
+	label("Launch" if root.loft > 0 else "Putt", shot.get_center().x, y + 7, 20, INK, 700, true)
 
 
-func predictions(w: float) -> void:
+func forecast() -> void:
+	# A single line while aiming. Open the full readings on demand.
+	var text := ""
+	var tint := MINT
+	var axis := -1
+	var inside := Rules.well_at(root.game.position)
+	if inside >= 0 and root.loft == 0.:
+		text = "Well   ·   Loft to escape"
+		tint = Course.LILAC
+	else:
+		for hit in root.route:
+			if hit.kind == "field" and text.is_empty():
+				text = "Well   ·   −%.2f eV" % Track.wells[hit.well].depth
+				tint = Course.LILAC
+			if hit.kind not in ["gate", "clear"]:
+				continue
+			var g: Dictionary = Track.gates[hit.gate]
+			tint = Course.gate_color(hit.gate).lightened(.32)
+			if hit.kind == "clear":
+				text = "Clears gate %d" % (hit.gate + 1)
+			elif g.has("spin"):
+				axis = g.spin
+				text = "Spin   ·   %.0f%% pass" % (100. * hit.probability)
+			elif g.has("path_nm"):
+				var left := roundi(hit.left * 100.)
+				text = "Left %d%%   /   Right %d%%" % [left, 100 - left]
+			elif g.has("quantum"):
+				text = (
+					"Below %.2f eV" % -g.quantum
+					if hit.exchange == 0
+					else "Transfer   %+.2f eV" % hit.exchange
+				)
+			else:
+				text = (
+					"%s   ·   %.0f%% pass"
+					% [
+						"Twin gate" if g.has("gap") else "Gate %d" % (hit.gate + 1),
+						100. * hit.probability
+					]
+				)
+			break
+	if text.is_empty():
+		return
+	var r := Rect2(24, 79, 244, 38)
+	var active := register(r, "details")
+	panel(r, Color("1b394f") if active else PANEL, 19)
+	if axis >= 0:
+		arrow(Vector2(47, 98), axis, tint)
+	label(text, 71 if axis >= 0 else 42, 104, 16, tint, 650)
+	label("−" if details else "+", 246, 105, 19, SOFT, 650, true)
+	if details:
+		predictions()
+
+
+func predictions() -> void:
 	var seen := []
 	var y := 130.
-	if not root.route.is_empty() and root.route.back().kind == "out":
-		panel(Rect2(w * .5 - 142, 108, 284, 44), Color("782d32f5"))
-		label("Out of bounds on landing", w * .5, 137, 18, PAPER, 650, true)
 	var inside := Rules.well_at(root.game.position)
 	if inside >= 0 and root.loft <= 0.:
 		well_info(y, inside)

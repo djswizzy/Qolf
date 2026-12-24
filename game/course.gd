@@ -35,7 +35,9 @@ var shadow := Node3D.new()
 var landing: MeshInstance3D
 var sparks: Array[MeshInstance3D] = []
 var finish_time := 0.0
-var flag := Node3D.new()
+var flag := preload("res://game/pin_flag.gd").new()
+enum Surface { MATTE, WOOD, METAL, RUBBER, ENAMEL, PENNANT, NEEDLES }
+
 var dots: Array[MeshInstance3D] = []
 var trail: Array[MeshInstance3D] = []
 var history: Array[Vector3] = []
@@ -69,8 +71,14 @@ func _ready() -> void:
 	backdrop.extra_cull_margin = 1024
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("dbe5ff")
-	env.ambient_light_energy = 0.66
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.ambient_light_energy = 0.52
+	# The full-screen artwork stays independent of the HDR reflection sky.
+	var panorama := PanoramaSkyMaterial.new()
+	panorama.panorama = preload("res://assets/materials/kloppenheim_06_1k.hdr")
+	panorama.energy_multiplier = .78
+	env.sky = Sky.new()
+	env.sky.sky_material = panorama
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 24.
@@ -86,7 +94,7 @@ func _ready() -> void:
 	light.light_color = [Color("ffebd5"), Color("c1e9ff"), Color("ffdbfd"), Color("ffdfb2")][
 		Track.index
 	]
-	light.light_energy = .78
+	light.light_energy = .88
 	light.shadow_enabled = true
 	light.directional_shadow_max_distance = 55
 	light.shadow_bias = 0.17
@@ -96,6 +104,7 @@ func _ready() -> void:
 	finish_batch(false)
 	batch = SurfaceTool.new()
 	batch.begin(Mesh.PRIMITIVE_TRIANGLES)
+	batch.set_uv(Vector2.ZERO)
 	build_island()
 	build_course()
 	build_distance()
@@ -115,16 +124,19 @@ func _ready() -> void:
 
 func finish_batch(shadows: bool) -> void:
 	var mesh := MeshInstance3D.new()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mesh.mesh = batch.commit()
-	mesh.material_override = mat
 	if shadows:
 		var scene_mat := ShaderMaterial.new()
 		scene_mat.shader = preload("res://shaders/scenery.gdshader")
+		scene_mat.set_shader_parameter(
+			"wood", preload("res://assets/materials/wood_table_001_diff_1k.jpg")
+		)
+		scene_mat.set_shader_parameter(
+			"grain", preload("res://assets/materials/wood_table_001_nor_gl_1k.jpg")
+		)
+		scene_mat.set_shader_parameter(
+			"varnish", preload("res://assets/materials/wood_table_001_rough_1k.jpg")
+		)
 		mesh.material_override = scene_mat
 		scenery.append(scene_mat)
 	add_child(mesh)
@@ -132,6 +144,15 @@ func finish_batch(shadows: bool) -> void:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var grass := ShaderMaterial.new()
 		grass.shader = preload("res://shaders/turf.gdshader")
+		grass.set_shader_parameter(
+			"grass", preload("res://assets/materials/grass_ground_diff_1k.jpg")
+		)
+		grass.set_shader_parameter(
+			"tuft", preload("res://assets/materials/grass_ground_nor_gl_1k.jpg")
+		)
+		grass.set_shader_parameter(
+			"finish", preload("res://assets/materials/grass_ground_rough_1k.jpg")
+		)
 		mesh.material_override = grass
 
 
@@ -214,16 +235,46 @@ func pine(p: Vector3, h: float, distant := false) -> void:
 	column(p + Vector3.UP * h * .19, .051 * h, .38 * h, Color("624447"), .72, 5)
 	var color := Color("174656") if distant else Color("0d5356")
 	color = color.lightened(rng.randf() * .06)
-	for i in 3:
-		column(
-			p + Vector3.UP * h * (.42 + i * .2),
-			h * (.235 - .037 * i),
-			h * .51,
-			color.lightened(i * .064),
-			0.0,
-			7,
-			rng.randf() * TAU
-		)
+	if distant:
+		for i in 3:
+			column(
+				p + Vector3.UP * h * (.42 + i * .2),
+				h * (.235 - .037 * i),
+				h * .51,
+				color.lightened(i * .064),
+				0.0,
+				7,
+				rng.randf() * TAU
+			)
+		return
+	surface(Surface.NEEDLES)
+	# Irregular overlapping boughs catch the rim light along each tier.
+	for tier in 7:
+		var f := tier / 7.
+		var phase := rng.randf() * TAU
+		var hub := p + Vector3.UP * h * (.23 + .71 * f)
+		var tip := hub + Vector3.UP * h * (.35 - .16 * f)
+		var radius := h * (.24 - .185 * f)
+		var tint := color.lightened(.09 * f)
+		if Track.index == 1:
+			tint = tint.lerp(Color("afdce7"), .17 + .31 * f)
+		var ring := PackedVector3Array()
+		for j in 24:
+			var angle := phase + TAU * j / 24.
+			var r := radius * rng.randf_range(.85, 1.09) * (1. if j % 2 else .7)
+			ring.append(
+				hub + Vector3(cos(angle) * r, -r * rng.randf_range(.14, .34), sin(angle) * r)
+			)
+		for j in 24:
+			var u := ring[j]
+			var v := ring[(j + 1) % 24]
+			batch.set_normal((v - tip).cross(u - tip).normalized())
+			batch.set_color(tint.lightened(.06))
+			batch.add_vertex(tip)
+			batch.set_color(tint.darkened(.23))
+			batch.add_vertex(u)
+			batch.add_vertex(v)
+	surface(Surface.MATTE)
 
 
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, turf := false) -> void:
@@ -334,20 +385,40 @@ func chevron(p: Vector2, angle: float, width: float, color: Color) -> void:
 		)
 
 
+# Tag the batch vertices once per material. UV.x selects the finish.
+func surface(kind: Surface) -> void:
+	batch.set_uv(Vector2(float(kind), 0.))
+
+
 func rail(a: Vector2, b: Vector2, bridge: bool) -> void:
 	var start := Track.ground(a)
 	var end := Track.ground(b)
 	var n := (end - start).normalized().cross(Vector3.UP).normalized()
 	var offset := n * .136
 	var core := Color("18405a") if bridge else Color("254355")
+	surface(Surface.WOOD)
 	beam(start + offset, end + offset, .28, .59, core)
+	surface(Surface.METAL)
 	beam(
 		start + offset + Vector3.UP * .303,
 		end + offset + Vector3.UP * .303,
 		.30,
 		.055,
-		Color("ffe1a2") if bridge else Color("b3d9b8")
+		Color("edb85f") if bridge else Color("d2dce3")
 	)
+	# Sloping cap and inset reveal catch the environment as the camera moves.
+	for sign_ in [-1., 1.]:
+		var shoulder: Vector3 = offset + n * sign_ * .15 + Vector3.UP * .328
+		var lip: Vector3 = offset + n * sign_ * .115 + Vector3.UP * .351
+		quad(start + shoulder, end + shoulder, end + lip, start + lip, Color("c7d6df"))
+	beam(
+		start + offset + Vector3.UP * .34,
+		end + offset + Vector3.UP * .34,
+		.23,
+		.022,
+		Color("aabac4")
+	)
+	surface(Surface.MATTE)
 	beam(
 		start + offset + Vector3.DOWN * .5,
 		end + offset + Vector3.DOWN * .5,
@@ -358,15 +429,18 @@ func rail(a: Vector2, b: Vector2, bridge: bool) -> void:
 	var count := ceili(start.distance_to(end) / 2.)
 	for i in count:
 		var spot := start.lerp(end, float(i) / count) + offset
-		column(spot, .237, .712, core, 1., 8)
+		surface(Surface.METAL)
+		column(spot, .205, .712, Color("495d69"), 1., 16)
 		column(
 			spot + Vector3.UP * .36,
 			.208,
 			.052,
-			Color("ffb665") if bridge else Color("70ad97"),
+			Color("ffb665") if bridge else Color("e1b679"),
 			1.,
 			8
 		)
+		column(spot + Vector3.UP * .397, .074, .025, Color("566170"), 1., 6)
+		surface(Surface.MATTE)
 		if bridge:
 			column(spot + Vector3.UP * .64, .068, .57, Color("24495a"))
 			column(spot + Vector3.UP * .98, .099, .23, Color("ffe486"))
@@ -596,13 +670,26 @@ func bunting(p: Vector2) -> void:
 		var b := base + Vector3((2. * s - 1.) * width, 5.48 - 1.14 * sin(s * PI), 0)
 		beam(a, b, .026, .03, Color("683941"))
 		var mid := (a + b) * .5 + Vector3.DOWN * .57
-		quad(
-			a.lerp(b, .1),
-			a.lerp(b, .9),
-			mid,
-			mid,
-			[Color("ff6135"), Color("ffca40"), Color("46dbce"), Color("fff1cd")][i % 4]
-		)
+		var dye: Color = [Color("ff6135"), Color("ffca40"), Color("46dbce"), Color("fff1cd")][i % 4]
+		var left := a.lerp(b, .1)
+		var right := a.lerp(b, .9)
+		# Tessellate the pennant so the free edge can flutter separately.
+		for j in 6:
+			var lo := float(j) / 6.
+			var hi := float(j + 1) / 6.
+			batch.set_normal(Vector3.BACK)
+			batch.set_color(dye)
+			for uv in [
+				Vector2(0, lo),
+				Vector2(1, lo),
+				Vector2(1, hi),
+				Vector2(0, lo),
+				Vector2(1, hi),
+				Vector2(0, hi)
+			]:
+				batch.set_uv(Vector2(Surface.PENNANT, uv.y))
+				batch.add_vertex(left.lerp(right, uv.x).lerp(mid, uv.y))
+		surface(Surface.MATTE)
 
 
 static func gate_color(i: int) -> Color:
@@ -631,21 +718,33 @@ func build_course() -> void:
 				color = Color("ffe184")
 			elif row.x > .5:
 				color = Color("ed6246")
-			column(p + Vector3.UP * row.x, row.y * peg.z, row.z, color, 1., 24)
+			surface(
+				(
+					Surface.RUBBER
+					if row.x < .1
+					else (Surface.ENAMEL if color == Color("ed6246") else Surface.METAL)
+				)
+			)
+			column(p + Vector3.UP * row.x, row.y * peg.z, row.z, color, 1., 48)
+		surface(Surface.METAL)
+		column(p + Vector3.UP * .657, peg.z, .033, Color("dfbd79"), .959, 48)
+		column(p + Vector3.UP * .345, peg.z, .05, Color("aebac0"), .98, 48)
+		surface(Surface.MATTE)
 
 	var cup := Track.ground(Track.cup)
-	column(cup, .92, .016, Color("77d7a0"), 1., 48)
+	surface(Surface.METAL)
 	column(cup, .48, .035, Color("edffd4"), 1., 48)
+	surface(Surface.RUBBER)
 	column(cup, Rules.CAPTURE, .042, Color("102637"), 1., 48)
+	surface(Surface.METAL)
 	column(cup + Vector3.UP * 1.33, .033, 2.65, Color("fff9db"), 1., 10)
-	sphere(self, cup + Vector3.UP * 2.68, .069, Color("ffcd5e"), true)
+	for h in [.08, .16, 1.98, 2.31, 2.64]:
+		column(cup + Vector3.UP * h, .048, .045, Color("e5af63"), 1., 20)
+	var finial := sphere(self, cup + Vector3.UP * 2.71, .064, Color("f6be62"))
+	finial.material_override.metallic = .78
+	finial.material_override.roughness = .21
 	add_child(flag)
 	flag.position = cup + Vector3.UP * 2.31
-	var cloth := piece(flag, cube, Vector3(.49, 0, 0), Color("ff593f"), true)
-	cloth.scale = Vector3(.96, .56, .03)
-	for i in 3:
-		var stripe := piece(flag, cube, Vector3(.13 + .08 * i, 0, .018), Color("ffcf8c"), true)
-		stripe.scale = Vector3(.032, .56, .01)
 	for i in Track.gates.size():
 		var g: Dictionary = Track.gates[i]
 		var qp := QuadMesh.new()
@@ -689,6 +788,8 @@ func build_course() -> void:
 			sphere(self, p + Vector3.UP * 1.2, .095, Color.WHITE, true)
 			halo(self, p + Vector3.UP * 1.2, .91, gate_color(i))
 
+	surface(Surface.MATTE)
+
 
 func halo(parent: Node3D, p: Vector3, size: float, color: Color) -> void:
 	var shape := QuadMesh.new()
@@ -729,13 +830,20 @@ func build_ball() -> void:
 		s.scale = Vector3(.085, .18, .035)
 		s.visible = false
 		sparks.append(s)
-	sphere(electron, Vector3.ZERO, Rules.RADIUS, Color("f3fffe"), true)
+	var pearl := sphere(electron, Vector3.ZERO, Rules.RADIUS, Color("c3fbff"))
+	var lacquer := StandardMaterial3D.new()
+	lacquer.albedo_color = Color("aaebf4")
+	lacquer.roughness = .13
+	lacquer.metallic = .52
+	lacquer.emission_enabled = true
+	lacquer.emission = Color("28556b")
+	pearl.material_override = lacquer
 	halo(electron, Vector3.ZERO, 1.68, Color("25d2f8"))
 	electron.add_child(orbit)
 	for i in 2:
 		var ring := TorusMesh.new()
-		ring.inner_radius = .303
-		ring.outer_radius = .34
+		ring.inner_radius = .313
+		ring.outer_radius = .334
 		ring.rings = 32
 		ring.ring_segments = 5
 		var o := piece(orbit, ring, Vector3.ZERO, Color("b5fcff"), true)
@@ -803,13 +911,24 @@ func update_camera(dt: float, game, aim: Vector2) -> void:
 		var amount := smoothstep(0., 1., intro)
 		camera.position = chase.lerp(overview, amount)
 		camera.look_at(camera.position + gaze.slerp((target - overview).normalized(), amount))
+	if game.sunk and not reduced and intro == 0.:
+		var t := smoothstep(.35, 2.3, finish_time)
+		var anchor := Track.ground(Track.cup, 2.21)
+		var close := anchor + Vector3(.18, .12, 3.56 * maxf(1., 1.62 / ratio))
+		var focus := anchor + Vector3(-.22, -.075, 0.)
+		var target_rotation := Transform3D(Basis.IDENTITY, close).looking_at(focus).basis
+		camera.position = camera.position.lerp(close, t)
+		camera.basis = camera.basis.slerp(target_rotation, t)
+		camera.fov = lerpf(camera.fov, 37., t)
 	sky.set_shader_parameter("aspect", ratio)
 	sky.set_shader_parameter("sun", Vector2(.745 + sin(yaw) * .14 * (1. - intro), .18))
 	sky.set_shader_parameter("parallax", sin(yaw) * .095 * (1. - intro))
-	flag.rotation.y = camera.rotation.y
+	if not reduced and dt > 0. and flag.position.distance_squared_to(camera.position) < 2500.:
+		flag.advance(dt)
 	for wheel in wheels:
 		wheel.rotation.z = clock * (.48 if Track.index == 0 else .22)
 	for mat in scenery:
+		mat.set_shader_parameter("clock", clock)
 		mat.set_shader_parameter("ball", base)
 		mat.set_shader_parameter("cutaway", intro < .35 and not top_view)
 

@@ -173,7 +173,31 @@ func play() -> void:
 			)
 		check(app.game.contacts.is_empty(), "avoided gates")
 	check(app.page == "won" and app.best == Rules.Track.current.par, "finish and score")
-	await screen("won")
+	var cloth = app.course.flag
+	var initial: PackedVector3Array = cloth.points.duplicate()
+	var travel := 0.
+	var framed := true
+	for frame in 240:
+		app._process(1. / 60.)
+		travel = maxf(travel, initial[-1].distance_to(cloth.points[-1]))
+		if frame < 90:
+			continue
+		for p in cloth.points:
+			var pixel = app.course.camera.unproject_position(cloth.to_global(p))
+			if not root.get_visible_rect().has_point(pixel):
+				framed = false
+		if frame == 160:
+			await screen("won")
+	check(framed, "cloth in the closing frame")
+	check(travel > .1, "wind moves the fly edge")
+	for row in cloth.ROWS:
+		var index: int = row * cloth.COLS
+		check(cloth.points[index] == initial[index], "hoist stays attached")
+	app.options.motion = false
+	initial = cloth.points.duplicate()
+	app._process(.08)
+	check(cloth.points == initial, "reduced motion stops cloth")
+	app.options.motion = true
 	click("play")
 	await screen("replay")
 	check(

@@ -2,14 +2,14 @@
 
 ![Qolf title screen](Docs/title.png)
 
-**Valley Tour · v0.4** brings four playable holes to the mountain valley. Choose any hole from Play, or use Next hole after sinking a putt. Each has a separate personal best. The original First Light score carries over.
+**Valley Tour · v0.5** brings four playable holes to the mountain valley. Choose any hole from Play, or use Next hole after sinking a putt. Each has a separate personal best. The original First Light score carries over.
 
 ![Hole selection](Docs/holes.png)
 
 | Hole | Par | Route | What to try |
 | --- | ---: | ---: | --- |
 | [First Light](Docs/first-light.png) | 9 | 152 m | Bank around the dogleg, escape a well or tune the twin gate. |
-| [Spin Drift](Docs/spin-drift.png) | 8 | 161 m | Press F once at the tee to line up the first filter. |
+| [Spin Drift](Docs/spin-drift.png) | 8 | 161 m | Click Spin once at the tee to line up the first filter. |
 | [Bright Fringe](Docs/bright-fringe.png) | 9 | 164 m | Aim straight and change power from 11.5 to 12.1 m/s. Watch both exit odds change. |
 | [Afterglow](Docs/afterglow.png) | 10 | 188 m | A flat 14 m/s opening shot through the gold gate crests the first hill. |
 
@@ -19,21 +19,27 @@ Distances follow the fairway bends in plan view. See the [graphics proposal](Doc
 
 Open `project.godot` with Godot 4.7.2 and press F5. The standalone macOS build runs without Godot. Options and personal best are stored in `user://qolf.cfg` on the local machine.
 
-| Action | Control |
-| --- | --- |
-| Aim and putt | Start near the ball. Hold left-click, drag up for power and sideways to aim, then release |
-| Turn before taking a shot | Right-drag or A/D. Press R to face the next stretch |
-| Adjust chase distance | Scroll wheel |
-| Cancel while aiming | Right-click or Esc |
-| Adjust direction and power | A/D and W/S, or arrow keys. Hold Shift for fine control |
-| Set loft | Q lowers loft, E raises it. The − and + buttons also work. Each step is 5° up to 60°. Press 0 for flat |
-| Cycle spin on Spin Drift | F or click the spin panel before a shot |
-| Shoot using the current aim | Space or the Putt / Launch button |
-| Switch between chase and local overhead views | Tab or the view button |
-| Pause, resume or return | Esc |
-| Navigate menus | Mouse, or Up/Down and Enter |
+All four holes support mouse-only play. Drag upward on the fairway to set power and sideways to aim, then release to shoot. For a shot you can adjust before committing, right-drag to aim, set the power slider and click **Putt** or **Launch**.
 
-![At the tee with the live gate prediction and course map](Docs/first-light.png)
+| Action | Mouse | Optional keyboard |
+| --- | --- | --- |
+| Aim | Right-drag | A/D or left/right |
+| Power | Drag the slider | W/S or up/down |
+| Shoot with the current settings | Click Putt or Launch | Space |
+| Loft | Click − or +, or scroll during a shot drag | Q/E |
+| Reset loft | Click the angle | 0 |
+| Cancel a shot drag | Right-click | Esc |
+| Face the next stretch | Click the crosshair | R |
+| Zoom | Scroll when not dragging | |
+| Change spin on Spin Drift | Click Spin | F |
+| Overhead view and map | Click the diamond | Tab |
+| Expand predictions and resonance graph | Click the reading below the score | |
+| Pause, resume or return | Click pause, Resume or Back | Esc |
+| Navigate menus | Click | Up/Down and Enter |
+
+Loft changes in 5° steps up to 60°. Hold Shift for finer keyboard adjustments. The shot controls disappear while the ball moves.
+
+![Compact controls at the tee](Docs/first-light.png)
 
 Gold dots mark flight and white dots show the roll. On First Light the dots assume transmission through each barrier. The other holes have their own preview rules below. The first gold ring marks touchdown. A white ring marks the predicted finish, a gold ring over the cup indicates a scoring line, and red warns of an out-of-bounds landing. A miss costs the stroke and returns you to your previous lie. Loft resets after each shot.
 
@@ -42,6 +48,14 @@ Gold dots mark flight and white dots show the roll. On First Light the dots assu
 ![A full-power drive across the bend](Docs/loft.png)
 
 The camera follows the ball through flight and eases around ricochets. Switch off motion effects to suppress the launch burst, extra pullback and automatic turns during rolls. The menu shows the best score for each hole.
+
+## Materials and motion
+
+![Wind-driven linen flag at the end of First Light](Docs/flag.png)
+
+The [flag](game/pin_flag.gd) uses 209 mesh points and updates at 60 Hz within 50 m of the camera. The hoist stays pinned while wind, gravity and cloth constraints shape the free edge. Disabling Motion effects freezes the fabric and skips the close-up. Wind is cosmetic and leaves the shot solver unchanged.
+
+Grass, linen and wood use color, normal and roughness maps. The ball and metalwork reflect a fixed HDR panorama. Moving course objects do not appear in those reflections.
 
 ## Flight and rolling
 
@@ -118,7 +132,7 @@ godot --script Tests/playthrough.gd
 godot --script Tests/tour.gd
 ```
 
-The physics suite checks reference coefficients, resonance, the zero-gap limit, capture and escape, ballistic height, bounce, bounds recovery and cup capture. It also compares frame rates across 6,500 varied shots and samples 12,000 first-gate encounters plus 2,000 interferometer exits. The tour checks all 15 new gates on three seeded par routes and verifies selection, spin controls, scorekeeping and progression. The playthrough uses menu buttons and drag input to complete a nine-shot route, check camera framing, verify scoring and replay. The route avoids all gates by banking off the bridge rail after the boost.
+The physics suite checks reference coefficients, resonance, the zero-gap limit, capture and escape, ballistic height, bounce, bounds recovery and cup capture. It also compares frame rates across 6,500 varied shots and samples 12,000 first-gate encounters plus 2,000 interferometer exits. The mouse-only tour checks all 15 new gates on three seeded par routes and verifies selection, spin controls, scorekeeping and progression. The playthrough uses menu buttons and drag input to complete a nine-shot route, check camera framing, verify scoring and replay, and check the moving cloth and its fixed edge. The route avoids all gates by banking off the bridge rail after the boost.
 
 To record the same route in real time, run the following with a graphics display.
 
@@ -126,6 +140,8 @@ To record the same route in real time, run the following with a graphics display
 mkdir -p build
 touch build/.gdignore
 godot --script Tests/review.gd --write-movie build/review.avi --fixed-fps 30
+# Closing putt and cloth close-up
+godot --script Tests/review.gd --write-movie build/finish.avi --fixed-fps 30 -- --finish
 # Short well, loft and resonance demonstration
 godot --script Tests/review.gd --write-movie build/flight.avi --fixed-fps 30 -- --flight
 ```
@@ -143,6 +159,7 @@ codesign --verify --deep --strict build/Qolf.app
 
 - [Track data](game/track.gd) defines the course spans, elevations, bumpers, gate parameters and flag. The mesh, physics and map share these definitions.
 - [Main scene](Qolf.tscn) loads [game state and input](game/main.gd), [procedural geometry and cameras](game/course.gd), [menus and HUD](game/interface.gd) and [shaders](shaders).
+- [Poly Haven CC0 assets](https://polyhaven.com/license) include [Grass Ground](https://polyhaven.com/a/grass_ground) by Charlotte Baglioni, [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers, [Wood Table 001](https://polyhaven.com/a/wood_table_001) by Dimitrios Savva and Rico Cilliers, and [Kloppenheim 06](https://polyhaven.com/a/kloppenheim_06) by Greg Zaal.
 - [Outfit](https://github.com/google/fonts/tree/main/ofl/outfit) is distributed under the [SIL Open Font License](assets/Outfit-OFL.txt).
 - Kenney's [Digital Audio](assets/audio/digital-audio.txt) and [Impact Sounds](assets/audio/impact-sounds.txt) effects are CC0. The four original Ogg files came from [this archive mirror](https://github.com/mge372585-png/kenney-audio-packs).
 - [Godot Engine](https://godotengine.org/license/) is distributed under the MIT license. Engine and bundled third-party notices are available in the [Godot copyright file](https://github.com/godotengine/godot/blob/4.7.2-stable/COPYRIGHT.txt).

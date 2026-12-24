@@ -80,7 +80,7 @@ const HOLES := [
 		"key": "spin_drift",
 		"par": 8,
 		"topic": "Spin filters",
-		"hint": "Press F to match the spin arrows before each shot.",
+		"hint": "Click Spin to match the arrows before each shot.",
 		"accent": Color("7df1ff"),
 		"sections":
 		[

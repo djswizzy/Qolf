@@ -17,6 +17,24 @@ func record() -> void:
 	app.testing = true
 	root.add_child(app)
 	app.set_process_input(false)
+	if "--finish" in OS.get_cmdline_user_args():
+		app.action("play")
+		for i in range(Route.TARGETS.size() - 1):
+			app.game.shoot(Route.launch(app.game.position, i))
+			app.game.advance(20.)
+		var shot := Route.launch(app.game.position, 8)
+		app.direction = shot.normalized()
+		app.speed = shot.length()
+		app.course.yaw = Vector2.UP.angle_to(app.direction)
+		app.course.intro = 0.
+		await frames(54)
+		app.hud.clicked(
+			app.hud.buttons.filter(func(b): return b.id == "shoot")[0].rect.get_center()
+		)
+		await frames(315)
+		print("Finish demo: ", app.game.sunk)
+		quit(0 if app.game.sunk else 1)
+		return
 	await frames(45)
 	app.action("play")
 	await frames(40)

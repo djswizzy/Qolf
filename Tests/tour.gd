@@ -1,5 +1,5 @@
 extends SceneTree
-## Check all three new holes through the running scene and their actual controls.
+## Verify a mouse-only tour using slider, loft, camera, spin and drag input.
 const Rules = preload("res://game/physics.gd")
 const Track = Rules.Track
 # Speed in m/s, compass bearing in degrees, optional spin in quarter-turns.
@@ -63,16 +63,61 @@ func screen(id: String) -> void:
 func click(id: String) -> void:
 	for b in app.hud.buttons:
 		if b.id == id:
-			app.hud.clicked(b.rect.get_center())
+			mouse(b.rect.get_center(), true)
+			mouse(b.rect.get_center(), false)
 			return
 	check(false, "missing button " + id)
 
 
-func press(key: Key) -> void:
-	var event := InputEventKey.new()
-	event.pressed = true
-	event.keycode = key
-	app._input(event)
+func mouse(p: Vector2, down: bool, button := MOUSE_BUTTON_LEFT) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = down
+	event.position = p
+	root.push_input(event, true)
+
+
+func move(p: Vector2, motion := Vector2.ZERO) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = p
+	event.relative = motion
+	root.push_input(event, true)
+
+
+func controls() -> void:
+	var slider: Rect2 = app.hud.power_rect
+	mouse(slider.get_center(), true)
+	var tip := slider.end - Vector2(.001, 1)
+	move(tip)
+	mouse(tip, false)
+	check(app.speed > 18.99 and app.game.strokes == 0, "power slider without firing")
+	click("higher")
+	click("flat")
+	check(app.loft == 0., "click loft to reset")
+	var p := Vector2(640, 600)
+	mouse(p, true)
+	mouse(p, true, MOUSE_BUTTON_WHEEL_UP)
+	check(app.loft == 5., "scroll during drag")
+	mouse(p, true, MOUSE_BUTTON_RIGHT)
+	mouse(p, false, MOUSE_BUTTON_RIGHT)
+	mouse(p, false)
+	check(app.loft == 0. and not app.dragging, "cancel drag restores loft")
+	mouse(p, true, MOUSE_BUTTON_RIGHT)
+	move(p + Vector2.RIGHT * 40., Vector2.RIGHT * 40.)
+	mouse(p, false, MOUSE_BUTTON_RIGHT)
+	check(app.direction.x > .1, "right drag")
+	click("center")
+	check(app.direction.is_equal_approx(Vector2.UP), "reset aim")
+	click("view")
+	click("details")
+	await screen("detail5")
+	check(app.course.top_view and app.hud.details, "open map and forecast")
+	click("details")
+	click("view")
+	click("pause")
+	await screen("controlpause")
+	click("play")
+	await screen("controls5")
 
 
 func tour() -> void:
@@ -89,10 +134,16 @@ func tour() -> void:
 		for j in 60:
 			app._process(1. / 60.)
 		if i == 1:
-			press(KEY_F)
-			check(app.prepared == 1, "spin hotkey")
+			await screen("spin5")
+			await controls()
+			click("spin")
+			check(app.prepared == 1, "spin click")
 		if i == 2:
-			app.speed = 12.1
+			await screen("fringe5")
+			var bar: Rect2 = app.hud.power_rect
+			var pos := bar.position + Vector2(bar.size.x * inverse_lerp(.65, 19., 12.1), 14.)
+			mouse(pos, true)
+			mouse(pos, false)
 		await screen("level%d" % i)
 		var gates := {}
 		for shot in LINES[i]:
@@ -100,10 +151,13 @@ func tour() -> void:
 				for j in posmod(shot[2] - app.prepared, 4):
 					click("spin")
 				check(app.prepared == shot[2], "spin selector")
-			app.speed = shot[0]
-			app.direction = Vector2.UP.rotated(deg_to_rad(shot[1]))
-			app._process(1. / 60.)
-			press(KEY_SPACE)
+			var angle: float = app.direction.angle_to(Vector2.UP.rotated(deg_to_rad(shot[1])))
+			var offset := Vector2(angle / .004, -265. * shot[0] / Rules.MAX_SPEED)
+			var from := Vector2(720, 640) - Vector2(offset.x * .5, 0.)
+			mouse(from, true)
+			move(from + offset)
+			check(app.dragging and absf(app.speed - shot[0]) < .001, "drag calibrated")
+			mouse(from + offset, false)
 			for j in 600:
 				app._process(1. / 60.)
 				if app.game.velocity == Vector2.ZERO:
@@ -130,11 +184,12 @@ func tour() -> void:
 	check(app.page == "select" and app.scores.size() == 3, "scorecard")
 	click("hole_1")
 	check(Track.index == 1 and app.best == 8 and app.game.strokes == 0, "revisit")
-	press(KEY_ESCAPE)
+	await screen("revisit")
+	click("pause")
 	await screen("pause4")
 	click("select")
 	await screen("select4")
-	press(KEY_ESCAPE)
+	click("back")
 	check(app.page == "pause", "back to pause")
 	print("Tour failures: ", failures)
 	quit(1 if failures else 0)
