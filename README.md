@@ -2,9 +2,18 @@
 
 ![Qolf title screen](Docs/title.png)
 
-**First Light** is one continuous par-nine hole with a 152 m route above a mountain valley. Bank around the dogleg, ride the yellow boost arrows across Skybridge and thread the downhill switchback to reach the summit green. Bend a low putt through a well, tune a resonant shot through a twin gate, or launch over a bend.
+**Valley Tour · v0.4** brings four playable holes to the mountain valley. Choose any hole from Play, or use Next hole after sinking a putt. Each has a separate personal best. The original First Light score carries over.
 
-![Following the ball into the switchback](Docs/chase.png)
+![Hole selection](Docs/holes.png)
+
+| Hole | Par | Route | What to try |
+| --- | ---: | ---: | --- |
+| [First Light](Docs/first-light.png) | 9 | 152 m | Bank around the dogleg, escape a well or tune the twin gate. |
+| [Spin Drift](Docs/spin-drift.png) | 8 | 161 m | Press F once at the tee to line up the first filter. |
+| [Bright Fringe](Docs/bright-fringe.png) | 9 | 164 m | Aim straight and change power from 11.5 to 12.1 m/s. Watch both exit odds change. |
+| [Afterglow](Docs/afterglow.png) | 10 | 188 m | A flat 14 m/s opening shot through the gold gate crests the first hill. |
+
+Distances follow the fairway bends in plan view. See the [graphics proposal](Docs/art-direction.md) for the next visual pass.
 
 ## Play
 
@@ -18,6 +27,7 @@ Open `project.godot` with Godot 4.7.2 and press F5. The standalone macOS build r
 | Cancel while aiming | Right-click or Esc |
 | Adjust direction and power | A/D and W/S, or arrow keys. Hold Shift for fine control |
 | Set loft | Q lowers loft, E raises it. The − and + buttons also work. Each step is 5° up to 60°. Press 0 for flat |
+| Cycle spin on Spin Drift | F or click the spin panel before a shot |
 | Shoot using the current aim | Space or the Putt / Launch button |
 | Switch between chase and local overhead views | Tab or the view button |
 | Pause, resume or return | Esc |
@@ -25,13 +35,13 @@ Open `project.godot` with Godot 4.7.2 and press F5. The standalone macOS build r
 
 ![At the tee with the live gate prediction and course map](Docs/first-light.png)
 
-Gold dots mark flight and white dots show the roll. Both assume successful transmission at any gates they cross. The first gold ring marks touchdown. A white ring marks the predicted finish, a gold ring over the cup indicates a scoring line, and red warns of an out-of-bounds landing. A miss costs the stroke and returns you to your previous lie. Loft resets after each shot.
+Gold dots mark flight and white dots show the roll. On First Light the dots assume transmission through each barrier. The other holes have their own preview rules below. The first gold ring marks touchdown. A white ring marks the predicted finish, a gold ring over the cup indicates a scoring line, and red warns of an out-of-bounds landing. A miss costs the stroke and returns you to your previous lie. Loft resets after each shot.
 
-**Try this from the tee.** Set 45° of loft and full power. Aim about 22° to the right so the gold arc cuts across the dogleg. The course map shows where you should land. Or play straight at 7 m/s to see a well pull the ball off line and hold it.
+**Try this on First Light.** Set 45° of loft and full power. Aim about 22° to the right so the gold arc cuts across the dogleg. The course map shows where you should land. Or play straight at 7 m/s to see a well pull the ball off line and hold it.
 
 ![A full-power drive across the bend](Docs/loft.png)
 
-The camera follows the ball through flight and eases around ricochets. Switch off motion effects to suppress the launch burst, extra pullback and automatic turns during rolls. Version 0.3 saves a separate personal best and retains scores from earlier versions.
+The camera follows the ball through flight and eases around ricochets. Switch off motion effects to suppress the launch burst, extra pullback and automatic turns during rolls. The menu shows the best score for each hole.
 
 ## Flight and rolling
 
@@ -43,9 +53,9 @@ Rails retain 82% of speed and bumpers retain 91%. Crossing the centre of the boo
 
 ## Attractive wells
 
-Four purple discs act on rolling shots. The game approximates a radial potential `U(r) = −D (1 − r²/R²)` inside radius R using 24 concentric steps. A ball entering the well gains radial kinetic energy. As it leaves, it pays that energy back. Tangential velocity is preserved at each step. If the outward radial energy falls short, the ball reflects back inside. Friction can leave it trapped until the next stroke. A lofted ball bypasses this surface effect. This is a classical approximation to motion in an attractive potential.
+Purple discs act on rolling shots. The game approximates a radial potential `U(r) = −D (1 − r²/R²)` inside radius R using 24 concentric steps. A ball entering the well gains radial kinetic energy. As it leaves, it pays that energy back. Tangential velocity is preserved at each step. If the outward radial energy falls short, the ball reflects back inside. Friction can leave it trapped until the next stroke. A lofted ball bypasses this surface effect. This is a classical approximation to motion in an attractive potential.
 
-## Quantum barriers
+## Quantum barriers on First Light
 
 The game maps each course m/s to 60,000 m/s for the quantum calculation. The power meter uses total kinetic energy. At a barrier, the component normal to its face supplies the scattering energy, so an oblique shot changes the odds.
 
@@ -79,17 +89,36 @@ The coral twin gate is a single coherent scattering event. It sums internal refl
 
 See [Fowler’s treatment of the square barrier](https://phys.libretexts.org/Bookshelves/Quantum_Mechanics/Quantum_Mechanics_%28Fowler%29/03%3A_Mostly_1-D_Quantum_Mechanics/3.01%3A_1-D_Schrodinger_Equation_-_Example_Systems) and [Texas Tech’s quantum mechanics lecture](https://www.phys.ttu.edu/~igvol/QMI_2021/Lectures/qm_in_1d_part2.pdf).
 
+## The new experiments
+
+The ball follows a classical trajectory between gates. Each special gate reduces the experiment to a single interaction. Lofting over the top still bypasses it.
+
+### Spin Drift
+
+Choose one of four spin directions before a shot. For an angle θ between preparation and filter, the ideal spin-½ pass probability is `cos²(θ/2)`. Matching arrows always pass, perpendicular arrows give 50% and opposite arrows always reflect. A measurement prepares the outgoing state along the filter axis or its opposite for later encounters during that stroke. The dots show a pass at 50% and a bounce for an impossible pass. The next stroke starts with the player's selected spin. The reflected path is a game convention. See [spin preparation and measurement](https://nbow.io/en/products/ai-powered-research/treatise-of-physics/chapter/09-quantum-mechanics/04-exp-stern-gerlach.html).
+
+### Bright Fringe
+
+A balanced two-path interferometer sends the ball to one of two exits. With the momentum normal to the gate and a path difference ΔL, the game uses `φ = p_normal ΔL / ℏ`, `P(left) = cos²(φ/2)` and `P(right) = 1 − P(left)`. The exit steering angles are a course design choice. The dots predict the more probable exit, with ties going left. A pink map line shows the alternative at the first split when the odds are appreciable. Subsequent splits on either preview follow their likelier outcomes. Each actual encounter samples its own exit. See [two-output interferometer probabilities](https://iopscience.iop.org/article/10.1088/0143-0807/37/2/024001).
+
+![Bright Fringe tee](Docs/bright-fringe.png)
+
+### Afterglow
+
+Gold gates give the ball one fixed energy packet per gate per stroke. Blue gates remove a fixed packet only when the electron has enough normal kinetic energy to supply it. Below that threshold the ball passes unchanged. The tangential and vertical components stay intact. A slightly harder hit can therefore leave the gate moving more slowly, especially useful on the final approach. The thresholds are fictional and the exchanges are deterministic. The inspiration is the [Franck–Hertz experiment](https://courses.washington.edu/phys432/franck-hertz/franck-hertz.php), which probes discrete atomic excitation energies through electron collisions.
+
 ## Build and verify
 
-Run these commands in the project directory with Godot on your path. The last test requires a graphics display and leaves player saves untouched.
+Run these commands in the project directory with Godot on your path. The last two tests require a graphics display and leave player saves untouched.
 
 ```sh
 godot --headless --import
 godot --headless --script Tests/physics_test.gd
 godot --script Tests/playthrough.gd
+godot --script Tests/tour.gd
 ```
 
-The physics suite checks reference coefficients, resonance, the zero-gap limit, capture and escape, ballistic height, bounce, bounds recovery and cup capture. It also compares frame rates across 5,000 varied shots and samples 12,000 first-gate encounters. The playthrough uses menu buttons and drag input to complete a nine-shot route, check camera framing, verify scoring and replay. The route avoids all gates by banking off the bridge rail after the boost.
+The physics suite checks reference coefficients, resonance, the zero-gap limit, capture and escape, ballistic height, bounce, bounds recovery and cup capture. It also compares frame rates across 6,500 varied shots and samples 12,000 first-gate encounters plus 2,000 interferometer exits. The tour checks all 15 new gates on three seeded par routes and verifies selection, spin controls, scorekeeping and progression. The playthrough uses menu buttons and drag input to complete a nine-shot route, check camera framing, verify scoring and replay. The route avoids all gates by banking off the bridge rail after the boost.
 
 To record the same route in real time, run the following with a graphics display.
 

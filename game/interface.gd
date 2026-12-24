@@ -70,7 +70,7 @@ func panel(rect: Rect2, color: Color, radius := 14) -> void:
 func icon(id: String, p: Vector2, c: Color) -> void:
 	draw_set_transform(p)
 	match id:
-		"play", "playing":
+		"play", "playing", "next", "select":
 			draw_colored_polygon(
 				PackedVector2Array([Vector2(-7, -11), Vector2(11, 0), Vector2(-7, 11)]), c
 			)
@@ -188,15 +188,19 @@ func _draw() -> void:
 	if root.page == "home":
 		draw_texture_rect(shade, Rect2(0, 0, w * .60, h), false)
 		title(x, y)
-		panel(Rect2(w - 345, h - 84, 300, 56), PANEL)
-		icon("flag", Vector2(w - 314, h - 55), MINT)
-		label("01   /   First Light", w - 290, h - 48, 21, PAPER, 600)
-		label("PAR %d" % Rules.PAR, w - 120, h - 48, 17, MINT, 700)
+		panel(Rect2(w - 378, h - 84, 333, 56), PANEL)
+		icon("flag", Vector2(w - 347, h - 55), MINT)
+		label(
+			"%02d   /   %s" % [Track.index + 1, Track.current.name], w - 323, h - 48, 21, PAPER, 600
+		)
+		label("PAR %d" % Track.current.par, w - 120, h - 48, 17, MINT, 700)
 		if root.best:
 			label("BEST    %d   STROKES" % root.best, x, h - 48, 15, SOFT, 650)
 		return
 	draw_texture_rect(wide_shade, Rect2(0, 0, w * .79, h), false)
 	match root.page:
+		"select":
+			selection(x, y)
 		"guide_menu":
 			label("F I E L D   G U I D E", x, y - 301, 16, MINT, 700)
 			label("How to play", x, y - 228, 60, PAPER, 750)
@@ -214,13 +218,29 @@ func _draw() -> void:
 				"Purple wells pull in rolling shots. Loft over them or",
 				"use their pull to bend a putt. Gold marks flight."
 			)
-			note(
-				x,
-				y + 63,
-				"03    Tune the gates",
-				"Dots assume a pass. At the twin gate, tune power",
-				"to hit a peak on the graph for the best odds."
-			)
+			var tip: Array = [
+				[
+					"Tune the gates",
+					"Dots assume a pass. At the twin gate, tune power",
+					"to hit a peak on the graph for the best odds."
+				],
+				[
+					"Spin filters",
+					"Press F to match the arrows. A right angle gives",
+					"50% odds. Opposite spins always bounce back."
+				],
+				[
+					"Interference",
+					"Use W / S to tune the exit odds. Dots follow the",
+					"likelier path. Pink on the map shows the other."
+				],
+				[
+					"Energy exchange",
+					"Gold adds energy once per stroke per gate.",
+					"Blue takes a fixed amount if you have enough."
+				]
+			][Track.index]
+			note(x, y + 63, "03    " + tip[0], tip[1], tip[2])
 			label(
 				"A / D   Aim      W / S   Power      Shift   Fine control",
 				x,
@@ -266,19 +286,37 @@ func _draw() -> void:
 				top += 78
 			button("back", "Back", x, y + 247)
 		"pause":
-			label("01   /   FIRST LIGHT", x, y - 230, 18, MINT, 700)
+			label(
+				"%02d   /   %s" % [Track.index + 1, Track.current.name.to_upper()],
+				x,
+				y - 230,
+				18,
+				MINT,
+				700
+			)
 			label("Paused", x, y - 154, 68, PAPER, 750)
 			button("playing", "Resume", x, y - 94, true)
 			button("play", "Restart hole", x, y - 15)
 			button("guide_menu", "How to play", x, y + 52)
 			button("settings", "Settings", x, y + 119)
-			button("home", "Main menu", x, y + 186)
+			button("select", "Choose hole", x, y + 186)
+			button("home", "Main menu", x, y + 253)
 		"won":
-			label("01   /   FIRST LIGHT     •     PAR %d" % Rules.PAR, x, y - 205, 18, MINT, 650)
+			label(
+				(
+					"%02d   /   %s     •     PAR %d"
+					% [Track.index + 1, Track.current.name.to_upper(), Track.current.par]
+				),
+				x,
+				y - 205,
+				18,
+				MINT,
+				650
+			)
 			var score: int = root.game.strokes
 			var result: String = (
 				{-3: "Albatross!", -2: "Eagle!", -1: "Birdie!", 0: "Par!", 1: "Bogey"}
-				. get(score - Rules.PAR, "Hole complete")
+				. get(score - Track.current.par, "Hole complete")
 			)
 			label(result, x, y - 107, 67, PAPER, 750)
 			label("%d stroke%s" % [score, "" if score == 1 else "s"], x, y - 41, 38, PAPER, 600)
@@ -290,8 +328,36 @@ func _draw() -> void:
 				MINT,
 				550
 			)
-			button("play", "Play again", x, y + 72, true)
-			button("home", "Main menu", x, y + 153)
+			if Track.index + 1 < Track.HOLES.size():
+				button("next", "Next hole", x, y + 72, true)
+			else:
+				button("select", "Choose hole", x, y + 72, true)
+			button("play", "Play again", x, y + 153)
+			button("home", "Main menu", x, y + 220)
+
+
+func selection(x: float, y: float) -> void:
+	label("Q O L F    /    V A L L E Y   T O U R", x, y - 319, 16, MINT, 700)
+	label("Choose a hole", x - 2, y - 248, 59, PAPER, 750)
+	for i in Track.HOLES.size():
+		var h: Dictionary = Track.HOLES[i]
+		var top := y - 202 + i * 121
+		var rect := Rect2(x, top, 668, 109)
+		var active := register(rect, "hole_%d" % i)
+		var tint: Color = h.accent
+		panel(rect, tint if active else Color("102e46f5"), 17)
+		var fg := INK if active else PAPER
+		var sub := Color("164459") if active else SOFT
+		var accent := INK if active else tint
+		label("%02d" % (i + 1), x + 22, top + 43, 25, accent, 750)
+		label(h.name, x + 80, top + 43, 30, fg, 720)
+		label(h.topic, x + 292, top + 42, 19, accent, 650)
+		label(h.hint, x + 80, top + 79, 18, sub, 500)
+		var best: int = root.scores.get(h.key, 0)
+		draw_line(Vector2(x + 529, top + 20), Vector2(x + 529, top + 89), Color(sub, .33), 1.)
+		label("PAR  %d" % h.par, x + 599, top + 43, 18, fg, 700, true)
+		label("BEST  %s" % (str(best) if best else "–"), x + 599, top + 76, 16, sub, 600, true)
+	button("back", "Back", x, y + 296)
 
 
 func note(x: float, y: float, head: String, l1: String, l2: String) -> void:
@@ -310,18 +376,18 @@ func title(x: float, y: float) -> void:
 	draw_polyline(line, MINT, 3, true)
 	draw_circle(line[38], 9, MINT, true, -1, true)
 	label("Q  U  A  N  T  U  M      G  O  L  F", x + 1, y - 43, 18, MINT, 700)
-	button("play", "Play", x, y + 23, true)
+	button("select", "Play", x, y + 23, true)
 	button("guide_menu", "How to play", x, y + 104)
 	button("settings", "Settings", x, y + 170)
 	button("quit", "Quit", x, y + 236)
 
 
 func map_point(p: Vector2) -> Vector2:
-	return Vector2(size.x - 106 + (p.x - 2.) * 2.08, 430 + p.y * 2.08)
+	return Vector2(size.x - 106 + (p.x - 2.) * 2.08, 430 + p.y * (282. / -Track.cup.y))
 
 
 func draw_map() -> void:
-	var rows := Track.SECTIONS
+	var rows := Track.sections
 	panel(Rect2(size.x - 177, 111, 142, 381), Color("071d32df"), 18)
 	var track := PackedVector2Array()
 	for row in rows:
@@ -332,21 +398,35 @@ func draw_map() -> void:
 	draw_colored_polygon(track, Color("418f78"))
 	track.append(track[0])
 	draw_polyline(track, Color("8bd7ac"), 1.6, true)
-	for i in Rules.GATES.size():
-		var g: Dictionary = Rules.GATES[i]
+	for i in Track.gates.size():
+		var g: Dictionary = Track.gates[i]
 		draw_line(
-			map_point(Vector2(g.lo, g.z)), map_point(Vector2(g.hi, g.z)), Course.COLORS[i], 4., true
+			map_point(Vector2(g.lo, g.z)),
+			map_point(Vector2(g.hi, g.z)),
+			Course.gate_color(i),
+			4.,
+			true
 		)
-	for well in Track.WELLS:
+	for well in Track.wells:
 		draw_circle(map_point(well.center), 4.8, Course.LILAC, true, -1, true)
 		draw_circle(map_point(well.center), 2.8, INK, true, -1, true)
-	for peg in Track.PEGS:
+	for peg in Track.pegs:
 		draw_circle(map_point(Vector2(peg.x, peg.y)), peg.z * 2.08, Color("ffba6a"), true, -1, true)
-	var end := map_point(Rules.CUP)
+	var end := map_point(Track.cup)
 	draw_circle(end, 4.2, PAPER)
 	icon("flag", end + Vector2(6, -12), Color("ff9365"))
-	if root.options.guide and root.loft > 0. and not root.route.is_empty():
+	if root.options.guide and not root.route.is_empty():
 		var a := map_point(root.game.position)
+		if not root.alternate.is_empty():
+			var prev := a
+			var split := false
+			for hit in root.alternate:
+				var to := map_point(hit.at)
+				if split:
+					draw_line(prev, to, Track.current.accent, 2., true)
+				split = split or hit.has("left")
+				prev = to
+			draw_circle(prev, 3.6, Track.current.accent, false, 1.6, true)
 		for hit in root.route:
 			var b := map_point(hit.at)
 			draw_line(a, b, Course.GOLD if hit.has("air") else PAPER, 1.55, true)
@@ -365,7 +445,7 @@ func draw_map() -> void:
 func play_hud(w: float, h: float) -> void:
 	panel(Rect2(36, 34, 321, 82), PANEL)
 	icon("flag", Vector2(70, 75), MINT)
-	label("01   /   PAR %d" % Rules.PAR, 96, 66, 15, MINT, 700)
+	label("%02d   /   PAR %d" % [Track.index + 1, Track.current.par], 96, 66, 15, MINT, 700)
 	label(Track.zone(root.game.position.y), 96, 96, 24, PAPER, 650)
 	draw_line(Vector2(246, 51), Vector2(246, 99), Color("ffffff40"), 1)
 	label("SHOTS", 302, 66, 14, SOFT, 600, true)
@@ -443,6 +523,21 @@ func play_hud(w: float, h: float) -> void:
 	if root.dragging:
 		draw_line(root.drag_origin, root.drag_pointer, Color("ffffff9b"), 2., true)
 		draw_circle(root.drag_origin, 6., accent, false, 2., true)
+	elif Track.index > 0 and (root.game.strokes < 3 or Track.index == 1):
+		var rect := Rect2(36, h - 115, 304, 84)
+		var over := Track.index == 1 and register(rect, "spin")
+		panel(rect, Color("19495b") if over else PANEL)
+		match Track.index:
+			1:
+				arrow(Vector2(74, h - 73), root.prepared, Track.current.accent)
+				label("F    Change spin", 110, h - 81, 19, PAPER, 650)
+				label("Match the gate arrows", 110, h - 54, 16, Track.current.accent)
+			2:
+				label("Tune power to steer", 54, h - 81, 19, PAPER, 650)
+				label("Pink map line shows the other exit", 54, h - 54, 16, Track.current.accent)
+			3:
+				label("Energy exchange", 54, h - 81, 19, PAPER, 650)
+				label("Gold adds speed. Blue brakes.", 54, h - 54, 17, Track.current.accent)
 	elif root.game.strokes < 3:
 		panel(Rect2(36, h - 115, 304, 84), Color("071d32dc"))
 		label("Drag up to hit, sideways to aim", 54, h - 81, 18, PAPER, 600)
@@ -469,16 +564,20 @@ func predictions(w: float) -> void:
 			continue
 		var idx: int = hit.gate
 		seen.append(idx)
-		var g: Dictionary = Rules.GATES[idx]
-		var tint: Color = Course.COLORS[idx].lightened(.32)
+		var g: Dictionary = Track.gates[idx]
+		var tint: Color = Course.gate_color(idx).lightened(.32)
 		if hit.kind == "clear":
 			panel(Rect2(36, y, 236, 48), PANEL, 12)
 			label("Clears gate %d" % [idx + 1], 54, y + 31, 19, tint, 650)
 			y += 60
 			continue
+		if not g.has("ev"):
+			special_gate(y, hit, g, tint)
+			y += 96.
+			continue
 		var twin := g.has("gap")
 		panel(Rect2(36, y, 255, 132 if twin else 70), PANEL, 12)
-		draw_circle(Vector2(59, y + 23), 6, Course.COLORS[idx], true, -1, true)
+		draw_circle(Vector2(59, y + 23), 6, Course.gate_color(idx), true, -1, true)
 		var name_text: String = "Twin gate" if twin else "Gate %d" % (idx + 1)
 		label("%s    %.0f%% pass" % [name_text, hit.probability * 100], 75, y + 30, 20, tint, 700)
 		label("%.2f eV   /   %.2f eV barrier" % [hit.energy, g.ev], 54, y + 55, 16, SOFT)
@@ -500,11 +599,50 @@ func predictions(w: float) -> void:
 		y += 145. if twin else 82.
 
 
+func arrow(p: Vector2, axis: int, color: Color) -> void:
+	var d := Vector2.UP.rotated(axis * PI / 2.)
+	var tip := p + d * 13.
+	draw_line(p - d * 13., tip, color, 3., true)
+	for side in [-1., 1.]:
+		draw_line(tip, tip - d * 10. + d.orthogonal() * 9. * side, color, 3., true)
+
+
+func special_gate(y: float, hit: Dictionary, g: Dictionary, tint: Color) -> void:
+	panel(Rect2(36, y, 288, 84), PANEL)
+	if g.has("spin"):
+		arrow(Vector2(70, y + 42), g.spin, tint)
+		label("Spin filter    %.0f%% pass" % (100. * hit.probability), 102, y + 35, 19, tint, 700)
+		label("Reflects" if hit.probability == 0 else "Dots follow a pass", 102, y + 61, 16, SOFT)
+	elif g.has("path_nm"):
+		var left := roundi(hit.left * 100.)
+		label("Left  %d%%" % left, 54, y + 32, 20, tint, 700)
+		label("Right  %d%%" % (100 - left), 190, y + 32, 20, MINT, 700)
+		panel(Rect2(54, y + 45, 252, 9), MINT, 4)
+		if left:
+			panel(Rect2(54, y + 45, 252 * hit.left, 9), tint, 4)
+		label(
+			"Dots go %s   /   %.2f nm path diff." % ["left" if hit.to_left else "right", g.path_nm],
+			54,
+			y + 73,
+			15,
+			SOFT
+		)
+	else:
+		var title := "Below threshold" if hit.exchange == 0 else "Transfer  %+.2f eV" % hit.exchange
+		label(title, 54, y + 34, 20, tint, 700)
+		var line := "%.2f eV in     %.2f eV out" % [hit.energy, hit.energy + hit.exchange]
+		if hit.get("spent", false):
+			title = "Gate discharged"
+		elif hit.exchange == 0:
+			line = "%.2f eV in     %.2f eV needed" % [hit.energy, -g.quantum]
+		label(line, 54, y + 62, 17, SOFT)
+
+
 func well_info(y: float, i: int) -> void:
 	panel(Rect2(36, y, 255, 60), PANEL, 12)
 	draw_arc(Vector2(63, y + 30), 11, 0, TAU, 32, Course.LILAC, 2., true)
 	draw_circle(Vector2(63, y + 30), 5, Course.LILAC)
-	label("Well   −%.2f eV" % Track.WELLS[i].depth, 88, y + 37, 19, Course.LILAC.lightened(.4), 650)
+	label("Well   −%.2f eV" % Track.wells[i].depth, 88, y + 37, 19, Course.LILAC.lightened(.4), 650)
 
 
 func drive_streaks(w: float, h: float, t: float) -> void:

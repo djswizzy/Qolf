@@ -11,7 +11,7 @@ const TARGETS := [
 	Vector2(-10.6, -96.4),
 	Vector2(-8.8, -107.9),
 	Vector2(-2.55, -123.35),
-	R.CUP
+	R.Track.HOLES[0].cup
 ]
 
 

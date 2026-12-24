@@ -62,7 +62,9 @@ func play() -> void:
 	await screen("guide_menu")
 	click("back")
 	await screen("home")
-	click("play")
+	click("select")
+	await screen("select")
+	click("hole_0")
 	await screen("playing")
 	check(app.page == "playing", "play from menu")
 	key(KEY_TAB)
@@ -170,12 +172,12 @@ func play() -> void:
 				"camera chased first putt"
 			)
 		check(app.game.contacts.is_empty(), "avoided gates")
-	check(app.page == "won" and app.best == Rules.PAR, "finish and score")
+	check(app.page == "won" and app.best == Rules.Track.current.par, "finish and score")
 	await screen("won")
 	click("play")
 	await screen("replay")
 	check(
-		app.page == "playing" and app.game.strokes == 0 and app.best == Rules.PAR,
+		app.page == "playing" and app.game.strokes == 0 and app.best == Rules.Track.current.par,
 		"replay preserves best"
 	)
 	print("Playthrough failures: ", failures)

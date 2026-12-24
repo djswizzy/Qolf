@@ -23,7 +23,7 @@ const LILAC := Color("b19aff")
 var camera := Camera3D.new()
 var sky := ShaderMaterial.new()
 var gates: Array[ShaderMaterial] = []
-var pulses := [0., 0., 0., 0.]
+var pulses := PackedFloat32Array()
 var yaw := 0.
 var pullback := 0.
 var zoom := 1.
@@ -55,7 +55,8 @@ static func world(p: Vector2, y: float = 0) -> Vector3:
 
 
 func _ready() -> void:
-	rng.seed = 29411
+	rng.seed = 29411 + Track.index * 97
+	pulses.resize(Track.gates.size())
 	add_child(camera)
 	camera.current = true
 	var env := Environment.new()
@@ -63,6 +64,7 @@ func _ready() -> void:
 	bg.size = Vector2(2, 2)
 	var backdrop := piece(camera, bg, Vector3(0, 0, -1), Color.WHITE, true)
 	sky.shader = DUSK
+	sky.set_shader_parameter("theme_id", Track.index)
 	backdrop.material_override = sky
 	backdrop.extra_cull_margin = 1024
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -73,13 +75,17 @@ func _ready() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 24.
 	env.fog_depth_end = 105.
-	env.fog_light_color = Color("d6a49c")
+	env.fog_light_color = [Color("d6a49c"), Color("6998b6"), Color("a886bf"), Color("e69469")][
+		Track.index
+	]
 	env.fog_density = .84
 	camera.environment = env
 	var light := DirectionalLight3D.new()
 	add_child(light)
 	light.rotation_degrees = Vector3(-44, -145, 0)
-	light.light_color = Color("ffebd5")
+	light.light_color = [Color("ffebd5"), Color("c1e9ff"), Color("ffdbfd"), Color("ffdfb2")][
+		Track.index
+	]
 	light.light_energy = .78
 	light.shadow_enabled = true
 	light.directional_shadow_max_distance = 55
@@ -124,6 +130,9 @@ func finish_batch(shadows: bool) -> void:
 	add_child(mesh)
 	if not shadows:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var grass := ShaderMaterial.new()
+		grass.shader = preload("res://shaders/turf.gdshader")
+		mesh.material_override = grass
 
 
 func material(color: Color, glow: bool) -> StandardMaterial3D:
@@ -217,11 +226,15 @@ func pine(p: Vector3, h: float, distant := false) -> void:
 		)
 
 
-func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color) -> void:
+func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, turf := false) -> void:
 	batch.set_color(tint)
 	batch.set_normal((c - a).cross(b - a).normalized())
 	for p in [a, b, c, a, c, d]:
+		if turf:
+			batch.set_uv(Vector2(0. if p == a or p == b else 1., 1.))
 		batch.add_vertex(p)
+	if turf:
+		batch.set_uv(Vector2.ZERO)
 
 
 func beam(a: Vector3, b: Vector3, width: float, height: float, tint: Color) -> void:
@@ -242,30 +255,53 @@ func beam(a: Vector3, b: Vector3, width: float, height: float, tint: Color) -> v
 
 func build_fairway() -> void:
 	var tile := 0
-	for i in Track.SECTIONS.size() - 1:
-		var a: Vector4 = Track.SECTIONS[i]
-		var b: Vector4 = Track.SECTIONS[i + 1]
+	for i in Track.sections.size() - 1:
+		var a: Vector4 = Track.sections[i]
+		var b: Vector4 = Track.sections[i + 1]
 		var count := maxi(1, roundi((b.x - a.x) / 1.65))
 		for j in count:
 			var row := a.lerp(b, float(j) / count)
 			var end := a.lerp(b, float(j + 1) / count)
-			var c := Color("3e9d79") if tile % 2 == 0 else Color("37926f")
-			if a.x >= 55 and a.x < 74:
+			var c: Color = [Color("3e9d79"), Color("337e85"), Color("456698"), Color("518869")][
+				Track.index
+			]
+			if tile % 2:
+				c = c.darkened(.065)
+			if Track.bridge(a.x):
 				c = Color("308e89") if tile % 2 == 0 else Color("287e81")
 			var l := Track.ground(Track.edge(row, -1))
 			var r := Track.ground(Track.edge(row, 1))
 			var l2 := Track.ground(Track.edge(end, -1))
 			var r2 := Track.ground(Track.edge(end, 1))
-			quad(l, l2, r2, r, c)
+			quad(l, l2, r2, r, c, true)
 			for side in [-1, 1]:
 				var p := l if side < 0 else r
 				var q := l2 if side < 0 else r2
 				var inset: Vector3 = Vector3.LEFT * (side * .34)
+				p.y += .004
+				q.y += .004
 				quad(p, q, q + inset, p + inset, Color("207564"))
 				quad(p + inset, q + inset, q + inset * 1.14, p + inset * 1.14, Color("9ce2ab"))
 			tile += 1
 	for i in 4:
-		chevron(Vector2(14, -55. - i * .74), 0., .97, Color("fff19b"))
+		chevron(Track.current.boost + Vector2.DOWN * (2. - i * .74), 0., .97, Color("fff19b"))
+	if Track.index > 0:
+		for i in range(1, Track.sections.size() - 1):
+			var row: Vector4 = Track.sections[i]
+			if absf(row.x + Track.current.boost.y) < 5. or row.x > -Track.cup.y - 8.:
+				continue
+			var point := Track.center(row)
+			var angle := Vector2.UP.angle_to(
+				point.direction_to(Track.center(Track.sections[i + 1]))
+			)
+			for j in 2:
+				chevron(
+					point + Vector2.UP.rotated(angle) * (.55 + .68 * j),
+					angle,
+					.58,
+					Track.current.accent
+				)
+		return
 	for mark in [
 		Vector3(1, -16, .7),
 		Vector3(13.6, -32, .05),
@@ -344,11 +380,11 @@ func rail(a: Vector2, b: Vector2, bridge: bool) -> void:
 
 
 func build_island() -> void:
-	var rows := Track.SECTIONS
+	var rows := Track.sections
 	for i in rows.size() - 1:
 		var a: Vector4 = rows[i]
 		var b: Vector4 = rows[i + 1]
-		var bridge := a.x >= 55 and a.x < 74
+		var bridge := Track.bridge(a.x)
 		for side in [-1, 1]:
 			var left := Track.edge(a, side)
 			var right := Track.edge(b, side)
@@ -427,7 +463,7 @@ func build_island() -> void:
 
 func build_distance() -> void:
 	for i in 38:
-		var z := -rng.randf_range(-18., 162.)
+		var z := -rng.randf_range(-18., -Track.cup.y + 28.)
 		var x := (-1 if i % 2 else 1) * rng.randf_range(19., 44.) + Track.section(z).y
 		var point := Vector3(x, rng.randf_range(-14., 2.), z)
 		var r := rng.randf_range(2.2, 6.5)
@@ -444,6 +480,12 @@ func build_distance() -> void:
 				rng.randf_range(2.5, 6.),
 				true
 			)
+	if Track.index > 0:
+		for j in 3:
+			var z: float = -44. - j * 48.
+			var side := -1. if j % 2 == 0 else 1.
+			monument(Vector3(Track.section(z).y + side * 17., Track.height(z), z))
+		return
 	for p in [
 		Vector3(-11, 0, -24),
 		Vector3(27, 0, -46),
@@ -470,6 +512,51 @@ func build_distance() -> void:
 		box(base + Vector3.UP * 4.88, Vector3(7.5, .12, .5), Color("ffc45a"))
 	for p in [Vector2(0, -6), Vector2(14, -37), Vector2(-9, -101), Vector2(0, -125)]:
 		bunting(p)
+
+
+func monument(base: Vector3) -> void:
+	# Each island repeats the shape of its local experiment.
+	var tint: Color = Track.current.accent.darkened(.2)
+	column(base + Vector3.DOWN * 5., 1.35, 10., Color("273951"), 2.5, 6)
+	column(base, 3.7, .55, Color("37506b"), .91, 12)
+	column(base + Vector3.UP * .4, 3.15, .18, tint, 1., 12)
+	var pivot := Node3D.new()
+	add_child(pivot)
+	pivot.position = base + Vector3.UP * 5.6
+	pivot.scale = Vector3.ONE * .88
+	wheels.append(pivot)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 3.85
+	ring.outer_radius = 4.09
+	ring.rings = 64
+	ring.ring_segments = 8
+	for i in 2:
+		var band := piece(pivot, ring, Vector3.ZERO, tint, true)
+		band.rotation.x = 1.57 if i == 0 else .46
+		band.rotation.y = -.45
+		band.scale *= 1. - .22 * i
+	if Track.index == 1:
+		var shaft := piece(pivot, cube, Vector3.ZERO, Color.WHITE, true)
+		shaft.scale = Vector3(.31, 5., .31)
+		var tip := CylinderMesh.new()
+		tip.top_radius = 0.
+		tip.bottom_radius = .86
+		tip.height = 1.65
+		piece(pivot, tip, Vector3.UP * 2.1, tint, true)
+	elif Track.index == 2:
+		for i in [-1, 1]:
+			sphere(pivot, Vector3.RIGHT * i * 1.9, .92, Color.WHITE, true)
+			halo(pivot, Vector3.RIGHT * i * 1.9, 6., tint)
+	else:
+		for i in [-1, 1]:
+			var gem := CylinderMesh.new()
+			gem.radial_segments = 6
+			gem.bottom_radius = 1.65
+			gem.top_radius = 0.
+			gem.height = 2.9
+			var part := piece(pivot, gem, Vector3.UP * i * 1.45, Color("ff9741"))
+			part.rotation.x = PI if i == -1 else 0.
+		halo(pivot, Vector3.ZERO, 9., tint)
 
 
 func windmill(base: Vector3) -> void:
@@ -518,8 +605,19 @@ func bunting(p: Vector2) -> void:
 		)
 
 
+static func gate_color(i: int) -> Color:
+	var g: Dictionary = Track.gates[i]
+	if g.has("spin"):
+		return [Color("56ffc1"), Color("6cecff"), Color("ffa760"), Color("ffa1da")][g.spin]
+	if g.has("path_nm"):
+		return Color("ffa1e6")
+	if g.has("quantum"):
+		return Color("ffb936") if g.quantum > 0. else Color("69cbff")
+	return COLORS[i]
+
+
 func build_course() -> void:
-	for peg in Track.PEGS:
+	for peg in Track.pegs:
 		var p := Track.ground(Vector2(peg.x, peg.y))
 		for row in [
 			Vector3(.04, 1., .7),
@@ -535,7 +633,7 @@ func build_course() -> void:
 				color = Color("ed6246")
 			column(p + Vector3.UP * row.x, row.y * peg.z, row.z, color, 1., 24)
 
-	var cup := Track.ground(Rules.CUP)
+	var cup := Track.ground(Track.cup)
 	column(cup, .92, .016, Color("77d7a0"), 1., 48)
 	column(cup, .48, .035, Color("edffd4"), 1., 48)
 	column(cup, Rules.CAPTURE, .042, Color("102637"), 1., 48)
@@ -548,20 +646,28 @@ func build_course() -> void:
 	for i in 3:
 		var stripe := piece(flag, cube, Vector3(.13 + .08 * i, 0, .018), Color("ffcf8c"), true)
 		stripe.scale = Vector3(.032, .56, .01)
-	for i in Rules.GATES.size():
-		var g: Dictionary = Rules.GATES[i]
+	for i in Track.gates.size():
+		var g: Dictionary = Track.gates[i]
 		var qp := QuadMesh.new()
 		qp.size = Vector2(g.hi - g.lo, 1.05)
 		var wall := piece(
-			self, qp, Track.ground(Vector2((g.hi + g.lo) * .5, g.z), .55), COLORS[i], true
+			self, qp, Track.ground(Vector2((g.hi + g.lo) * .5, g.z), .55), gate_color(i), true
 		)
 		var shader := ShaderMaterial.new()
 		shader.shader = GATE
-		shader.set_shader_parameter("tint", COLORS[i])
+		shader.set_shader_parameter("tint", gate_color(i))
+		if g.has("spin"):
+			shader.set_shader_parameter("symbol", 1)
+			shader.set_shader_parameter("axis", g.spin)
+		elif g.has("path_nm"):
+			shader.set_shader_parameter("symbol", 2)
+		elif g.has("quantum"):
+			shader.set_shader_parameter("symbol", 3 if g.quantum > 0. else 4)
+		shader.set_shader_parameter("copies", int(round((g.hi - g.lo) / 1.45)))
 		wall.material_override = shader
 		gates.append(shader)
 		if g.has("gap"):
-			var twin := piece(self, qp, wall.position + Vector3.FORWARD * .48, COLORS[i], true)
+			var twin := piece(self, qp, wall.position + Vector3.FORWARD * .48, gate_color(i), true)
 			twin.material_override = shader
 			for x in [g.lo, g.hi]:
 				var post := Track.ground(Vector2(x, g.z - .48))
@@ -572,16 +678,16 @@ func build_course() -> void:
 					post + Vector3.UP * 1.13 + Vector3.BACK * .48,
 					.08,
 					.08,
-					COLORS[i]
+					gate_color(i)
 				)
 		for x in [g.lo, g.hi]:
 			var p := Track.ground(Vector2(x, g.z))
 			column(p + Vector3.UP * .12, .157, .24, Color("1b3751"))
 			column(p + Vector3.UP * .59, .075, 1.1, Color("354369"))
-			var bar := piece(self, cube, p + Vector3.UP * .68, COLORS[i], true)
+			var bar := piece(self, cube, p + Vector3.UP * .68, gate_color(i), true)
 			bar.scale = Vector3(.064, 1.01, .18)
 			sphere(self, p + Vector3.UP * 1.2, .095, Color.WHITE, true)
-			halo(self, p + Vector3.UP * 1.2, .91, COLORS[i])
+			halo(self, p + Vector3.UP * 1.2, .91, gate_color(i))
 
 
 func halo(parent: Node3D, p: Vector3, size: float, color: Color) -> void:
@@ -590,6 +696,7 @@ func halo(parent: Node3D, p: Vector3, size: float, color: Color) -> void:
 	var billboard := piece(parent, shape, p, color, true)
 	var m := ShaderMaterial.new()
 	m.shader = HALO
+	m.set_shader_parameter("ball", parent == electron)
 	m.set_shader_parameter("hue", color)
 	billboard.material_override = m
 
@@ -604,11 +711,13 @@ func build_ball() -> void:
 	landing = piece(self, marker, Vector3.ZERO, Color.WHITE, true)
 	landing.visible = false
 	add_child(shadow)
-	var spot := CylinderMesh.new()
-	spot.height = .006
-	spot.top_radius = .216
-	spot.bottom_radius = .216
-	piece(shadow, spot, Vector3.ZERO, Color("1e7568"), true)
+	var spot := QuadMesh.new()
+	spot.size = Vector2(.89, .66)
+	var contact := piece(shadow, spot, Vector3.ZERO, Color.WHITE, true)
+	contact.rotation.x = -PI / 2.
+	var falloff := ShaderMaterial.new()
+	falloff.shader = preload("res://shaders/contact.gdshader")
+	contact.material_override = falloff
 	for i in 40:
 		var s := piece(
 			self,
@@ -699,7 +808,7 @@ func update_camera(dt: float, game, aim: Vector2) -> void:
 	sky.set_shader_parameter("parallax", sin(yaw) * .095 * (1. - intro))
 	flag.rotation.y = camera.rotation.y
 	for wheel in wheels:
-		wheel.rotation.z = clock * .48
+		wheel.rotation.z = clock * (.48 if Track.index == 0 else .22)
 	for mat in scenery:
 		mat.set_shader_parameter("ball", base)
 		mat.set_shader_parameter("cutaway", intro < .35 and not top_view)
@@ -713,7 +822,7 @@ func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> vo
 		clock += dt
 	orbit.rotation.y = clock * 1.4 + burst_time * TAU * 2.
 	for i in gates.size():
-		var z: float = Rules.GATES[i].z
+		var z: float = Track.gates[i].z
 		var behind: bool = (camera.position.z - z) * (game.position.y - z) < 0.
 		gates[i].set_shader_parameter("opacity", .16 if behind and not menu else 1.)
 		gates[i].set_shader_parameter("clock", clock)
@@ -741,7 +850,7 @@ func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> vo
 			var radius := t * (.75 + fmod(i * 3.27, 2.))
 			var y := (5. + fmod(i * 1.77, 4.)) * t - 5. * t * t
 			s.visible = y > 0
-			s.position = world(Rules.CUP + Vector2.RIGHT.rotated(i * 2.4) * radius, y)
+			s.position = world(Track.cup + Vector2.RIGHT.rotated(i * 2.4) * radius, y)
 			s.rotation = Vector3(i * 1.34, t * 5., i + t * 3.)
 
 	var active: bool = not menu and not reduced and game.velocity != Vector2.ZERO
@@ -768,7 +877,7 @@ func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> vo
 ## A ring at the launch point and a second, faster ring travelling
 ## along the drive. Both share the electron's colour at full power.
 func build_fields() -> void:
-	for w in Track.WELLS:
+	for w in Track.wells:
 		var plane := QuadMesh.new()
 		plane.size = Vector2.ONE * 2. * w.radius
 		var disc := piece(self, plane, Track.ground(w.center, .016), Color.WHITE, true)
@@ -827,7 +936,7 @@ func draw_route(route: Array, start: Vector2) -> void:
 	if landing.visible:
 		var last: Dictionary = route.back()
 		var goal: bool = last.kind == "cup"
-		var stop: Vector2 = Rules.CUP if goal else last.at
+		var stop: Vector2 = Track.cup if goal else last.at
 		landing.position = Track.ground(stop, .074 + last.get("h1", 0.))
 		landing.rotation.x = atan((Track.height(stop.y - .1) - Track.height(stop.y + .1)) / .2)
 		landing.scale = Vector3.ONE * (1.85 if goal else 1.)
