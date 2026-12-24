@@ -1,4 +1,5 @@
 extends SceneTree
+const Route = preload("res://Tests/route.gd")
 
 const R = preload("res://game/physics.gd")
 var failures := 0
@@ -8,10 +9,6 @@ func check(condition: bool, msg: String) -> void:
 	if not condition:
 		failures += 1
 		printerr("FAIL: ", msg)
-
-
-func launch(p: Vector2, target: Vector2) -> Vector2:
-	return p.direction_to(target) * sqrt(2. * R.DRAG * p.distance_to(target))
 
 
 func _init() -> void:
@@ -29,73 +26,95 @@ func _init() -> void:
 	check(R.transmission(.5, 1, .25) < R.transmission(.5, 1, .15), "width dependence")
 	for e in [.9999999999, 1.0000000001]:
 		check(absf(R.transmission(e, 1., .2) - .7920990187) < 1e-8, "threshold continuity")
-	var direct := launch(R.TEE, R.CUP)
-	var route := R.preview(R.TEE, direct)
-	check(route.size() == 3 and route.back().kind == "cup", "direct preview reaches the cup")
-	check(
-		route[0].energy > route[1].energy and route[0].energy < R.energy(direct.length()),
-		"energy loss"
-	)
-	var normal := R.next_event(Vector2(0, 3), Vector2.UP, 8.)
-	var oblique := R.next_event(Vector2(0, 3), Vector2(.6, -.8), 8.)
+	check(R.Track.to_pin(R.TEE) > 150., "long route")
+	var normal := R.next_event(Vector2(0, -9), Vector2.UP, 9.)
+	var oblique := R.next_event(Vector2(0, -9), Vector2(.6, -.8), 9.)
 	check(normal.probability > oblique.probability, "oblique incidence")
-	var made := 0
-	var first := 0
+	var first := R.preview(R.TEE, Vector2.UP * 11.5)[0]
+	check(first.kind == "gate" and first.energy < R.energy(11.5), "drag before gate")
 	var sample := R.new()
 	sample.rng.seed = 1289
 	const TRIALS := 12000
+	var made := 0
 	for i in TRIALS:
 		sample.position = R.TEE
-		sample.sunk = false
-		sample.shoot(direct)
-		sample.advance(8.)
+		sample.shoot(Vector2.UP * 11.5)
+		sample.advance(10.)
 		if sample.contacts[0].passed:
-			first += 1
-		if sample.sunk:
 			made += 1
-	var expected: float = route[0].probability * route[1].probability
-	check(absf(float(first) / TRIALS - route[0].probability) < .015, "single gate frequency")
-	check(absf(float(made) / TRIALS - expected) < .015, "two-gate frequency")
-	print("Direct putt: %d/%d sunk, predicted %.3f%%" % [made, TRIALS, 100 * expected])
+	check(absf(float(made) / TRIALS - first.probability) < .015, "gate frequency")
+	print("Tee gate passes: %d/%d, predicted %.3f%%" % [made, TRIALS, 100 * first.probability])
 	for hz in [30., 60., 144.]:
 		var round_ := R.new()
-		for target in [Vector2(2.5, 1.4), Vector2(-2.75, -3.8), R.CUP]:
-			round_.shoot(launch(round_.position, target))
-			for frame in 800:
+		for i in Route.TARGETS.size():
+			var velocity := Route.launch(round_.position, i)
+			var path := R.preview(round_.position, velocity)
+			round_.shoot(velocity)
+			for frame in 1400:
 				round_.advance(1. / hz)
 				if round_.velocity == Vector2.ZERO:
 					break
-			check(round_.contacts.is_empty(), "safe route clears both ends")
-			check(round_.position.distance_to(target) < .001, "targeting at %s fps" % hz)
-		check(round_.sunk and round_.strokes == 3, "safe par at %s fps" % hz)
+			check(round_.contacts.is_empty(), "safe shot %d clears barriers" % i)
+			if i == 3:
+				check(
+					(
+						round_.impacts.size() == 2
+						and round_.impacts[0].kind == "boost"
+						and round_.impacts[1].kind == "rail"
+					),
+					"bridge boost and bank"
+				)
+			if not round_.sunk:
+				check(round_.position.distance_to(path.back().at) < .002, "predicted landing")
+		check(round_.sunk and round_.strokes == R.PAR, "safe par at %s fps" % hz)
+	var hill := R.next_event(Vector2(14, -60), Vector2.UP, 10.)
+	check(hill.drag > R.DRAG, "uphill deceleration")
+	check(R.next_event(Vector2(14, -65), Vector2.DOWN, 10.).drag < R.DRAG, "downhill")
+	var peg := R.preview(Vector2(-2.3, -16), Vector2.UP * 5.)
+	check(peg[0].kind == "bumper" and peg[1].at.y > peg[0].at.y, "bumper rebounds")
 	var fast := R.new()
 	fast.position = R.CUP + Vector2.DOWN
 	fast.shoot(Vector2.UP * 11.)
 	fast.advance(.13)
 	check(not fast.sunk and fast.position.y < R.CUP.y, "fast ball rolls over cup")
-	for i in 300:
-		var a := R.new()
-		var b := R.new()
-		a.rng.seed = i
-		b.rng.seed = i
-		var vel := Vector2.UP.rotated(i * .133) * (.7 + fmod(i * .727, 12.3))
-		a.shoot(vel)
-		b.shoot(vel)
-		a.advance(8.)
-		for frame in 300:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2273
+	var a := R.new()
+	var b := R.new()
+	for i in 5000:
+		if a.sunk or i % 30 == 0:
+			a = R.new()
+			b = R.new()
+			a.rng.seed = 2087 + i
+			b.rng.seed = 2087 + i
+		var v := (
+			R.Track.facing(a.position).rotated(rng.randf_range(-1.25, 1.25))
+			* rng.randf_range(4., 13.5)
+		)
+		a.shoot(v)
+		b.shoot(v)
+		a.advance(20.)
+		for j in 600:
 			b.advance(.017)
 			if b.velocity == Vector2.ZERO:
 				break
 		check(
-			a.position.distance_to(b.position) < .002 and a.contacts.size() == b.contacts.size(),
+			(
+				a.velocity == Vector2.ZERO
+				and a.position.distance_to(b.position) < .002
+				and a.contacts.size() == b.contacts.size()
+			),
 			"frame independence at shot %d" % i
 		)
+		var row := R.Track.section(a.position.y)
 		check(
 			(
-				absf(a.position.x) <= R.LIMIT.x - R.RADIUS + .001
-				and absf(a.position.y) <= R.LIMIT.y - R.RADIUS + .001
+				a.position.y <= 3.811
+				and a.position.y >= -138.811
+				and absf(a.position.x - row.y) <= row.z - .188
+				and a.impacts.size() < 20
 			),
-			"rail containment"
+			"rail containment at shot %d" % i
 		)
 	print("Physics failures: ", failures)
 	quit(1 if failures else 0)

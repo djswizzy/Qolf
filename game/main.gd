@@ -18,8 +18,14 @@ var back_to := "home"
 var best := 0
 var options := {"guide": true, "motion": true, "sound": true, "fullscreen": false}
 var direction := Vector2.UP
-var speed := 9.6
+var speed := 11.5
 var dragging := false
+var orbiting := false
+var drag_origin := Vector2.ZERO
+var drag_pointer := Vector2.ZERO
+var drag_direction := Vector2.UP
+var drag_speed := 0.
+const SCORE_KEY := "first_light_long"
 var route: Array[Dictionary] = []
 var report := ""
 var timer := 0.0
@@ -31,7 +37,7 @@ func _ready() -> void:
 	if not testing:
 		var config := ConfigFile.new()
 		if config.load("user://qolf.cfg") == OK:
-			best = config.get_value("score", "best", 0)
+			best = config.get_value("score", SCORE_KEY, 0)
 			for key in options:
 				options[key] = config.get_value("options", key, options[key])
 		get_window().min_size = Vector2i(880, 560)
@@ -47,7 +53,8 @@ func save() -> void:
 	if testing:
 		return
 	var config := ConfigFile.new()
-	config.set_value("score", "best", best)
+	config.load("user://qolf.cfg")
+	config.set_value("score", SCORE_KEY, best)
 	for key in options:
 		config.set_value("options", key, options[key])
 	config.save("user://qolf.cfg")
@@ -55,7 +62,8 @@ func save() -> void:
 
 func goto(target: String) -> void:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
-	dragging = false
+	cancel_drag()
+	orbiting = false
 	page = target
 	hud.focus = 0
 	hud.hover = -1
@@ -70,9 +78,11 @@ func action(id: String) -> void:
 		"play":
 			game = Rules.new()
 			direction = Vector2.UP
-			speed = 9.6
+			speed = 11.5
 			timer = 0.
-			course.pulses = [0., 0.]
+			course.pulses.fill(0.)
+			course.yaw = 0.
+			course.pullback = 0.
 			course.history.clear()
 			course.top_view = false
 			goto("playing")
@@ -108,7 +118,7 @@ func _input(event: InputEvent) -> void:
 			match page:
 				"playing":
 					if dragging:
-						dragging = false
+						cancel_drag()
 					else:
 						goto("pause")
 				"pause":
@@ -121,39 +131,73 @@ func _input(event: InputEvent) -> void:
 		if page != "playing":
 			hud.keyboard(event.keycode)
 		elif event.keycode == KEY_TAB:
-			dragging = false
+			cancel_drag()
 			action("view")
 		elif event.keycode == KEY_SPACE and not dragging:
 			strike()
+		elif event.keycode == KEY_R and game.velocity == Vector2.ZERO:
+			cancel_drag()
+			direction = Rules.Track.facing(game.position)
 	if event is InputEventMouseMotion:
 		hud.pointer(event.position)
 		if dragging:
 			target(event.position)
-	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_RIGHT:
-			dragging = false
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		elif orbiting and game.velocity == Vector2.ZERO:
+			direction = direction.rotated(event.relative.x * .005).normalized()
+	if not event is InputEventMouseButton:
+		return
+	if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and hud.clicked(event.position):
+		return
+	if page != "playing":
+		return
+	match event.button_index:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
-				if hud.clicked(event.position):
-					return
-				if page == "playing" and game.velocity == Vector2.ZERO and course.intro < .02:
-					dragging = true
-					target(event.position)
-			elif dragging:
+				course.zoom = clampf(
+					course.zoom + (-.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else .1),
+					.68,
+					1.72
+				)
+		MOUSE_BUTTON_RIGHT:
+			if dragging:
+				cancel_drag()
+			else:
+				orbiting = event.pressed
+		MOUSE_BUTTON_LEFT:
+			if (
+				event.pressed
+				and not orbiting
+				and game.velocity == Vector2.ZERO
+				and course.intro < .02
+			):
+				dragging = true
+				drag_origin = event.position
+				drag_pointer = event.position
+				drag_direction = direction
+				drag_speed = speed
+				speed = 0.
+			elif not event.pressed and dragging:
 				target(event.position)
-				dragging = false
-				strike()
+				if speed < .65:
+					cancel_drag()
+				else:
+					dragging = false
+					strike()
+
+
+func cancel_drag() -> void:
+	if dragging:
+		direction = drag_direction
+		speed = drag_speed
+		dragging = false
 
 
 func target(pixel: Vector2) -> void:
-	var cam := course.camera
-	var point = Plane(Vector3.UP, 0).intersects_ray(
-		cam.project_ray_origin(pixel), cam.project_ray_normal(pixel)
-	)
-	if point != null:
-		var delta := Vector2(point.x, point.z) - game.position
-		direction = delta.normalized()
-		speed = minf(sqrt(2. * Rules.DRAG * delta.length()), Rules.MAX_SPEED)
+	# Positions use the stretched viewport's coordinates, independent of DPI.
+	drag_pointer = pixel
+	var delta := pixel - drag_origin
+	direction = drag_direction.rotated(delta.x * .004).normalized()
+	speed = Rules.MAX_SPEED * clampf(-delta.y / 265., 0., 1.)
 
 
 func strike() -> void:
@@ -164,7 +208,7 @@ func strike() -> void:
 
 
 func effect(id: String) -> void:
-	if not options.sound or testing:
+	if not options.sound:
 		return
 	var player := AudioStreamPlayer.new()
 	add_child(player)
@@ -198,7 +242,16 @@ func _process(dt: float) -> void:
 			route = Rules.preview(game.position, direction * speed)
 		else:
 			var prev := game.contacts.size()
+			var collisions := game.impacts.size()
 			game.advance(dt)
+			for i in range(collisions, game.impacts.size()):
+				var hit: Dictionary = game.impacts[i]
+				if hit.kind == "boost":
+					report = "Skybridge boost"
+					timer = 1.4
+					effect("pass")
+				elif hit.speed > 2.:
+					effect("putt" if hit.kind == "rail" else "bounce")
 			for i in range(prev, game.contacts.size()):
 				var hit: Dictionary = game.contacts[i]
 				course.pulses[hit.gate] = 1.
@@ -216,11 +269,9 @@ func _process(dt: float) -> void:
 					save()
 				goto("won")
 			elif game.velocity == Vector2.ZERO:
-				direction = (Rules.CUP - game.position).normalized()
-				speed = minf(
-					Rules.MAX_SPEED,
-					sqrt(2. * Rules.DRAG * game.position.distance_to(Rules.CUP)) * .92
-				)
+				direction = Rules.Track.facing(game.position)
+				var distance := game.position.distance_to(Rules.CUP)
+				speed = minf(11.5, sqrt(2. * Rules.DRAG * distance) * .94)
 	var frozen := page == "pause" or (page in ["settings", "guide_menu"] and back_to == "pause")
-	course.update_scene(0. if frozen else dt, game, menu, route if options.guide else [])
+	course.update_scene(0. if frozen else dt, game, menu, route if options.guide else [], direction)
 	hud.queue_redraw()

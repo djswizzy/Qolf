@@ -1,6 +1,7 @@
 extends Control
 
 const Rules = preload("res://game/physics.gd")
+const Track = preload("res://game/track.gd")
 const Course = preload("res://game/course.gd")
 const FACE = preload("res://assets/Outfit.ttf")
 const PAPER := Color("fffdf2")
@@ -185,9 +186,10 @@ func _draw() -> void:
 	if root.page == "home":
 		draw_texture_rect(shade, Rect2(0, 0, w * .60, h), false)
 		title(x, y)
+		panel(Rect2(w - 345, h - 84, 300, 56), PANEL)
 		icon("flag", Vector2(w - 314, h - 55), MINT)
 		label("01   /   First Light", w - 290, h - 48, 21, PAPER, 600)
-		label("PAR 3", w - 120, h - 48, 17, MINT, 700)
+		label("PAR %d" % Rules.PAR, w - 120, h - 48, 17, MINT, 700)
 		if root.best:
 			label("BEST    %d   STROKES" % root.best, x, h - 48, 15, SOFT, 650)
 		return
@@ -200,8 +202,8 @@ func _draw() -> void:
 				x,
 				y - 159,
 				"01    Aim & putt",
-				"Hold the left mouse button over your target. Drag to",
-				"adjust, then release to putt. Right-click to cancel."
+				"Hold left-click. Drag up for power and sideways to",
+				"aim. Release to putt. Right-click cancels the shot."
 			)
 			note(
 				x,
@@ -213,9 +215,9 @@ func _draw() -> void:
 			note(
 				x,
 				y + 63,
-				"03    Find the cup",
-				"Go around a gate or risk a reflection. The ball must",
-				"be moving at 3.2 m/s or slower to drop into the cup."
+				"03    Cross the bridge",
+				"Hit the yellow arrows for a boost. Bank off rails,",
+				"dodge bumpers and enter the cup below 3.8 m/s."
 			)
 			label(
 				"A / D   Aim      W / S   Power      Shift   Fine control",
@@ -225,7 +227,14 @@ func _draw() -> void:
 				MINT,
 				550
 			)
-			label("Space   Putt      Tab   Camera      Esc   Pause", x, y + 211, 19, MINT, 550)
+			label(
+				"Space   Putt     Tab   View     R   Recenter     Esc   Pause",
+				x,
+				y + 211,
+				19,
+				MINT,
+				550
+			)
 			button("back", "Back", x, y + 258)
 		"settings":
 			label("P R E F E R E N C E S", x, y - 233, 16, MINT, 700)
@@ -263,10 +272,11 @@ func _draw() -> void:
 			button("settings", "Settings", x, y + 119)
 			button("home", "Main menu", x, y + 186)
 		"won":
-			label("01   /   FIRST LIGHT     •     PAR 3", x, y - 205, 18, MINT, 650)
+			label("01   /   FIRST LIGHT     •     PAR %d" % Rules.PAR, x, y - 205, 18, MINT, 650)
 			var score: int = root.game.strokes
-			var result: String = {1: "Hole in one!", 2: "Birdie!", 3: "Par!", 4: "Bogey"}.get(
-				score, "Hole complete"
+			var result: String = (
+				{-3: "Albatross!", -2: "Eagle!", -1: "Birdie!", 0: "Par!", 1: "Bogey"}
+				. get(score - Rules.PAR, "Hole complete")
 			)
 			label(result, x, y - 107, 67, PAPER, 750)
 			label("%d stroke%s" % [score, "" if score == 1 else "s"], x, y - 41, 38, PAPER, 600)
@@ -304,34 +314,74 @@ func title(x: float, y: float) -> void:
 	button("quit", "Quit", x, y + 236)
 
 
+func map_point(p: Vector2) -> Vector2:
+	return Vector2(size.x - 106 + (p.x - 2.) * 2.08, 430 + p.y * 2.08)
+
+
+func draw_map() -> void:
+	var rows := Track.SECTIONS
+	panel(Rect2(size.x - 177, 111, 142, 381), Color("071d32df"), 18)
+	var track := PackedVector2Array()
+	for row in rows:
+		track.append(map_point(Track.edge(row, -1)))
+	for i in range(rows.size() - 1, -1, -1):
+		track.append(map_point(Track.edge(rows[i], 1)))
+	# Tee at the bottom, flag at the top.
+	draw_colored_polygon(track, Color("418f78"))
+	track.append(track[0])
+	draw_polyline(track, Color("8bd7ac"), 1.6, true)
+	for i in Rules.GATES.size():
+		var g: Dictionary = Rules.GATES[i]
+		draw_line(
+			map_point(Vector2(g.lo, g.z)), map_point(Vector2(g.hi, g.z)), Course.COLORS[i], 4., true
+		)
+	for peg in Track.PEGS:
+		draw_circle(map_point(Vector2(peg.x, peg.y)), peg.z * 2.08, Color("ffba6a"), true, -1, true)
+	var end := map_point(Rules.CUP)
+	draw_circle(end, 4.2, PAPER)
+	icon("flag", end + Vector2(6, -12), Color("ff9365"))
+	var ball := map_point(root.game.position)
+	var d: Vector2 = (
+		root.direction if root.game.velocity == Vector2.ZERO else root.game.velocity.normalized()
+	)
+	draw_line(ball, ball + d * 16., MINT, 2.2, true)
+	draw_circle(ball, 7.6, INK, true, -1, true)
+	draw_circle(ball, 5.5, MINT, true, -1, true)
+	label("%.0f m left" % Track.to_pin(root.game.position), size.x - 106, 469, 17, PAPER, 600, true)
+
+
 func play_hud(w: float, h: float) -> void:
-	panel(Rect2(36, 34, 322, 82), PANEL)
+	panel(Rect2(36, 34, 321, 82), PANEL)
 	icon("flag", Vector2(70, 75), MINT)
-	label("HOLE  01     /     PAR  3", 96, 66, 14, MINT, 700)
-	label("First Light", 96, 95, 25, PAPER, 650)
+	label("01   /   PAR %d" % Rules.PAR, 96, 66, 15, MINT, 700)
+	label(Track.zone(root.game.position.y), 96, 96, 24, PAPER, 650)
 	draw_line(Vector2(246, 51), Vector2(246, 99), Color("ffffff40"), 1)
 	label("SHOTS", 302, 66, 14, SOFT, 600, true)
 	label(str(root.game.strokes), 302, 97, 28, PAPER, 750, true)
 	for i in 2:
 		var r := Rect2(w - 164 + i * 70, 34, 58, 58)
 		var id := "view" if i == 0 else "pause"
-		var active := register(r, id)
+		var active: bool = register(r, id) or (i == 0 and root.course.top_view)
 		panel(r, MINT if active else PANEL)
 		icon(id, r.get_center(), INK if active else PAPER)
+	draw_map()
 	if root.timer > 0:
 		panel(Rect2(w * .5 - 179, 42, 358, 53), PANEL)
 		label(root.report, w * .5, 76, 20, MINT, 600, true)
 	var moving: bool = root.game.velocity != Vector2.ZERO
 	var speed: float = root.game.velocity.length() if moving else root.speed
-	var bx := w / 2. - 254.
-	panel(Rect2(bx, h - 117, 508, 88), PANEL)
-	label("ROLLING" if moving else "POWER", bx + 24, h - 79, 16, MINT, 700)
-	label("%.1f m/s" % speed, bx + 124, h - 79, 22, PAPER, 600)
-	label("%.2f eV" % Rules.energy(speed), bx + 244, h - 79, 22, PAPER, 600)
-	panel(Rect2(bx + 24, h - 62, 315, 9), Color("345366"), 4)
-	if speed > .4:
-		panel(Rect2(bx + 24, h - 62, 315 * speed / Rules.MAX_SPEED, 9), MINT, 4)
-	var shot := Rect2(bx + 360, h - 100, 130, 54)
+	var bx := w / 2. - 271.
+	panel(Rect2(bx, h - 117, 542, 88), PANEL)
+	label("ROLLING" if moving else "POWER", bx + 24, h - 79, 15, MINT, 700)
+	label("%.1f m/s" % speed, bx + 113, h - 79, 21, PAPER, 600)
+	label("%.2f eV" % Rules.energy(speed), bx + 240, h - 79, 21, PAPER, 600)
+	panel(Rect2(bx + 24, h - 62, 347, 10), Color("345366"), 4)
+	if speed > .3:
+		panel(Rect2(bx + 24, h - 62, 347 * minf(1., speed / Rules.MAX_SPEED), 10), MINT, 4)
+	for i in range(1, 10):
+		var x := bx + 24 + 34.7 * i
+		draw_line(Vector2(x, h - 62), Vector2(x, h - 52), INK, 2.)
+	var shot := Rect2(bx + 394, h - 100, 130, 54)
 	if not moving and not root.dragging:
 		panel(shot, PAPER if register(shot, "shoot") else MINT, 10)
 		label("Putt", shot.get_center().x, h - 65, 23, INK, 700, true)
@@ -345,26 +395,26 @@ func play_hud(w: float, h: float) -> void:
 			if hit.kind != "gate" or hit.gate in shown:
 				continue
 			var idx: int = hit.gate
-			shown.append(idx)
 			var g: Dictionary = Rules.GATES[idx]
-			var anchor: Vector2 = root.course.camera.unproject_position(
-				Vector3(g.lo if idx == 0 else g.hi, 1.3, g.z)
-			)
-			var p := (
-				anchor + Vector2(-184 if idx == 0 else (37 if root.course.top_view else 154), -55)
-			)
-			p.x = clampf(p.x, 20, w - 186)
-			p.y = clampf(p.y, 125, h - 203)
-			draw_line(anchor, p + Vector2(82, 31), PAPER, 1.7, true)
-			panel(Rect2(p, Vector2(164, 62)), PANEL, 10)
+			var p := Vector2(36, 130 + shown.size() * 82)
+			shown.append(idx)
+			panel(Rect2(p, Vector2(231, 70)), PANEL, 12)
+			draw_circle(p + Vector2(23, 24), 6, Course.COLORS[idx], true, -1, true)
 			label(
-				"%.0f%% pass" % (hit.probability * 100),
-				p.x + 14,
-				p.y + 26,
-				21,
-				Course.COLORS[idx].lightened(.32),
+				"Gate %d    %.0f%% pass" % [idx + 1, hit.probability * 100],
+				p.x + 39,
+				p.y + 31,
+				20,
+				Course.COLORS[idx].lightened(.36),
 				700
 			)
-			label("%.2f / %.2f eV" % [hit.energy, g.ev], p.x + 14, p.y + 49, 16, SOFT)
-		if root.game.strokes == 0 and not root.dragging and w > 1300:
-			label("Hold to aim. Release to putt.", 42, h - 65, 19, PAPER, 550)
+			label(
+				"%.2f eV   /   %.2f eV barrier" % [hit.energy, g.ev], p.x + 18, p.y + 55, 16, SOFT
+			)
+		if root.dragging:
+			draw_line(root.drag_origin, root.drag_pointer, Color("ffffff9b"), 2., true)
+			draw_circle(root.drag_origin, 6., MINT, false, 2., true)
+		elif root.game.strokes < 2:
+			panel(Rect2(36, h - 115, 337, 84), Color("071d32dc"))
+			label("Drag up for power, sideways to aim", 54, h - 81, 18, PAPER, 600)
+			label("Release to putt    /    Tab for overhead", 54, h - 54, 16, MINT)

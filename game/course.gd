@@ -1,18 +1,25 @@
 extends Node3D
 
 const Rules = preload("res://game/physics.gd")
+const Track = preload("res://game/track.gd")
 const DUSK = preload("res://shaders/dusk.gdshader")
 const GATE = preload("res://shaders/gate.gdshader")
 const HALO = preload("res://shaders/halo.gdshader")
-const COLORS := [Color("a584ff"), Color("ff8366")]
+const COLORS := [Color("a584ff"), Color("ff8366"), Color("58e4e7"), Color("ff93cc")]
 const ICE := Color("83ffec")
 var camera := Camera3D.new()
 var sky := ShaderMaterial.new()
 var gates: Array[ShaderMaterial] = []
-var pulses := [0.0, 0.0]
+var pulses := [0., 0., 0., 0.]
+var yaw := 0.
+var pullback := 0.
+var zoom := 1.
+var wheels: Array[Node3D] = []
+var scenery: Array[ShaderMaterial] = []
 var electron := Node3D.new()
 var orbit := Node3D.new()
 var shadow := Node3D.new()
+var landing: MeshInstance3D
 var sparks: Array[MeshInstance3D] = []
 var finish_time := 0.0
 var flag := Node3D.new()
@@ -49,6 +56,12 @@ func _ready() -> void:
 	env.ambient_light_color = Color("dbe5ff")
 	env.ambient_light_energy = 0.66
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 24.
+	env.fog_depth_end = 105.
+	env.fog_light_color = Color("d6a49c")
+	env.fog_density = .84
 	camera.environment = env
 	var light := DirectionalLight3D.new()
 	add_child(light)
@@ -69,7 +82,7 @@ func _ready() -> void:
 	build_distance()
 	finish_batch(true)
 	build_ball()
-	for i in 95:
+	for i in 146:
 		var dot := sphere(self, Vector3.ZERO, .043, Color.WHITE, true)
 		dot.visible = false
 		dots.append(dot)
@@ -77,7 +90,7 @@ func _ready() -> void:
 		var dot := sphere(self, Vector3.ZERO, .088, ICE, true)
 		dot.visible = false
 		trail.append(dot)
-	update_camera()
+	update_camera(0., Rules.new(), Vector2.UP)
 
 
 func finish_batch(shadows: bool) -> void:
@@ -86,8 +99,14 @@ func finish_batch(shadows: bool) -> void:
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mesh.mesh = batch.commit()
 	mesh.material_override = mat
+	if shadows:
+		var scene_mat := ShaderMaterial.new()
+		scene_mat.shader = preload("res://shaders/scenery.gdshader")
+		mesh.material_override = scene_mat
+		scenery.append(scene_mat)
 	add_child(mesh)
 	if not shadows:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -184,78 +203,223 @@ func pine(p: Vector3, h: float, distant := false) -> void:
 		)
 
 
-func build_island() -> void:
-	box(Vector3(0, -.58, 0), Vector3(8.75, 1, 18.6), Color("254558"))
-	for side in [-1, 1]:
-		for i in 22:
-			var r := rng.randf_range(.79, 1.39)
-			var p := Vector3(side * rng.randf_range(4.18, 4.65), 0, -9.05 + i * .86)
-			var h := rng.randf_range(2.0, 4.8)
-			column(
-				p - Vector3.UP * (h * .5 + .26),
-				r * .52,
-				h,
-				Color("273751").lightened(.085 * rng.randf()),
-				1.9,
-				6,
-				rng.randf()
+func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color) -> void:
+	batch.set_color(tint)
+	batch.set_normal((c - a).cross(b - a).normalized())
+	for p in [a, b, c, a, c, d]:
+		batch.add_vertex(p)
+
+
+func beam(a: Vector3, b: Vector3, width: float, height: float, tint: Color) -> void:
+	var axis := (b - a).normalized()
+	var right := axis.cross(Vector3.UP).normalized() * width * .5
+	var up := right.cross(axis).normalized() * height * .5
+	var t := a + up
+	var u := b + up
+	var v := a - up
+	var w := b - up
+	quad(t - right, u - right, u + right, t + right, tint)
+	quad(v + right, v - right, w - right, w + right, tint)
+	quad(t + right, v + right, w + right, u + right, tint)
+	quad(v - right, t - right, u - right, w - right, tint)
+	quad(t - right, v - right, v + right, t + right, tint)
+	quad(u + right, w + right, w - right, u - right, tint)
+
+
+func build_fairway() -> void:
+	var tile := 0
+	for i in Track.SECTIONS.size() - 1:
+		var a: Vector4 = Track.SECTIONS[i]
+		var b: Vector4 = Track.SECTIONS[i + 1]
+		var count := maxi(1, roundi((b.x - a.x) / 1.65))
+		for j in count:
+			var row := a.lerp(b, float(j) / count)
+			var end := a.lerp(b, float(j + 1) / count)
+			var c := Color("3e9d79") if tile % 2 == 0 else Color("37926f")
+			if a.x >= 55 and a.x < 74:
+				c = Color("308e89") if tile % 2 == 0 else Color("287e81")
+			var l := Track.ground(Track.edge(row, -1))
+			var r := Track.ground(Track.edge(row, 1))
+			var l2 := Track.ground(Track.edge(end, -1))
+			var r2 := Track.ground(Track.edge(end, 1))
+			quad(l, l2, r2, r, c)
+			for side in [-1, 1]:
+				var p := l if side < 0 else r
+				var q := l2 if side < 0 else r2
+				var inset: Vector3 = Vector3.LEFT * (side * .34)
+				quad(p, q, q + inset, p + inset, Color("207564"))
+				quad(p + inset, q + inset, q + inset * 1.14, p + inset * 1.14, Color("9ce2ab"))
+			tile += 1
+	for i in 4:
+		chevron(Vector2(14, -55. - i * .74), 0., .97, Color("fff19b"))
+	for mark in [
+		Vector3(1, -16, .7),
+		Vector3(13.6, -32, .05),
+		Vector3(13, -50, .0),
+		Vector3(13, -73, -.73),
+		Vector3(-8, -97, -.14),
+		Vector3(-9, -108, .7),
+		Vector3(0, -118, 0)
+	]:
+		for i in 2:
+			chevron(
+				Vector2(mark.x, mark.y) + Vector2.UP.rotated(mark.z) * i * .72,
+				mark.z,
+				.58,
+				Color("91d6a7")
 			)
-			column(p - Vector3.UP * .29, r, .39, Color("268071"), .96, 7)
-			if (i % 4 == 0 or rng.randf() < .26) and not (side == 1 and i > 7 and i < 19):
-				pine(p + Vector3.RIGHT * side * .47, rng.randf_range(1.1, 3.4))
-			for j in 6:
-				var spot := (
-					p + Vector3(side * rng.randf_range(.03, .72), 0, rng.randf_range(-.51, .51))
-				)
-				if j < 2:
-					column(
-						spot,
-						.11 + rng.randf() * .25,
-						.18 + rng.randf() * .3,
-						Color("506273"),
-						.58,
-						5,
-						rng.randf()
+
+
+func chevron(p: Vector2, angle: float, width: float, color: Color) -> void:
+	for side in [-1, 1]:
+		var a := p + Vector2(0, -.38).rotated(angle)
+		var b := p + Vector2(width * side, .14).rotated(angle)
+		var delta := Vector2.DOWN.rotated(angle) * .23
+		quad(
+			Track.ground(a, .013),
+			Track.ground(b, .013),
+			Track.ground(b + delta, .013),
+			Track.ground(a + delta, .013),
+			color
+		)
+
+
+func rail(a: Vector2, b: Vector2, bridge: bool) -> void:
+	var start := Track.ground(a)
+	var end := Track.ground(b)
+	var n := (end - start).normalized().cross(Vector3.UP).normalized()
+	var offset := n * .136
+	var core := Color("18405a") if bridge else Color("254355")
+	beam(start + offset, end + offset, .28, .59, core)
+	beam(
+		start + offset + Vector3.UP * .303,
+		end + offset + Vector3.UP * .303,
+		.30,
+		.055,
+		Color("ffe1a2") if bridge else Color("b3d9b8")
+	)
+	beam(
+		start + offset + Vector3.DOWN * .5,
+		end + offset + Vector3.DOWN * .5,
+		.42,
+		.6,
+		Color("183047")
+	)
+	var count := ceili(start.distance_to(end) / 2.)
+	for i in count:
+		var spot := start.lerp(end, float(i) / count) + offset
+		column(spot, .237, .712, core, 1., 8)
+		column(
+			spot + Vector3.UP * .36,
+			.208,
+			.052,
+			Color("ffb665") if bridge else Color("70ad97"),
+			1.,
+			8
+		)
+		if bridge:
+			column(spot + Vector3.UP * .64, .068, .57, Color("24495a"))
+			column(spot + Vector3.UP * .98, .099, .23, Color("ffe486"))
+			beam(
+				spot + Vector3.UP * .78,
+				spot + Vector3.UP * .78 + (end - start) / count,
+				.062,
+				.074,
+				Color("ec9153")
+			)
+
+
+func build_island() -> void:
+	var rows := Track.SECTIONS
+	for i in rows.size() - 1:
+		var a: Vector4 = rows[i]
+		var b: Vector4 = rows[i + 1]
+		var bridge := a.x >= 55 and a.x < 74
+		for side in [-1, 1]:
+			var left := Track.edge(a, side)
+			var right := Track.edge(b, side)
+			if side > 0:
+				rail(left, right, bridge)
+			else:
+				rail(right, left, bridge)
+			var count := ceili(left.distance_to(right) / 1.45)
+			if bridge:
+				var l := Track.ground(left, -.68)
+				var r := Track.ground(right, -.68)
+				for j in count:
+					beam(
+						l.lerp(r, float(j) / count),
+						l.lerp(r, (j + .5) / count) + Vector3.DOWN * 1.8,
+						.17,
+						.26,
+						Color("b76c40")
 					)
-				else:
-					var col := Color("8fb956") if j % 2 else Color("48ad7b")
-					column(spot, .13, .17 + rng.randf() * .48, col, 0., 4, rng.randf())
-				if rng.randf() < .41:
-					column(spot + Vector3.UP * .17, .07, .11, Color("ffb270"), .3, 6)
-		for i in 9:
-			var p := Vector3(i - 4, -1.6, side * 9.05)
-			column(p, .64, 2.75, Color("323e5a"), 1.86, 6, rng.randf())
-			column(p + Vector3.UP * 1.29, 1.16, .37, Color("277968"), .94, 8)
-			if side == -1 and absf(p.x) > 1.6:
-				pine(p + Vector3.UP * 1.45, rng.randf_range(1.4, 2.9))
-			for j in 4:
+					beam(
+						l.lerp(r, (j + .5) / count) + Vector3.DOWN * 1.8,
+						l.lerp(r, float(j + 1) / count),
+						.17,
+						.26,
+						Color("b76c40")
+					)
+				continue
+			for j in count:
+				var edge := left.lerp(right, float(j) / count)
+				var p: Vector3 = Track.ground(edge) + Vector3.RIGHT * side * 1.48
+				var sloped := not is_equal_approx(a.w, b.w)
+				if sloped:
+					p.y -= .68
+				var depth := rng.randf_range(4., 8.6)
+				var r := rng.randf_range(1.45, 2.1)
 				column(
-					p + Vector3(rng.randf() * .6, 1.52, side * .56),
-					.26,
-					.38,
-					Color("439d71"),
-					.3,
-					5,
+					p - Vector3.UP * (depth * .5 + .37),
+					r * .55,
+					depth,
+					Color("253650").lightened(.08 * rng.randf()),
+					1.9,
+					6,
 					rng.randf()
 				)
-	for i in 48:
-		var p := Vector3(rng.randf_range(-4.2, 4.2), -2.6, rng.randf_range(-8.8, 8.8))
-		column(p, .67, rng.randf_range(1.8, 5.2), Color("23304d"), 2.35, 6, rng.randf())
+				column(p - Vector3.UP * .33, r, .4, Color("267364"), .93, 7)
+				if rng.randf() < .39:
+					pine(p + Vector3.RIGHT * side * .52, rng.randf_range(1.85, 4.9))
+				for k in 7:
+					var spot := (
+						p + Vector3(rng.randf_range(-.54, .46), 0, rng.randf_range(-.78, .78))
+					)
+					if sloped:
+						continue
+					if k < 3:
+						column(
+							spot,
+							.19 + rng.randf() * .29,
+							.1 + rng.randf() * .46,
+							Color("506273"),
+							.58,
+							5,
+							rng.randf()
+						)
+					else:
+						column(
+							spot, .15, .15 + rng.randf() * .52, Color("71b96d"), 0., 4, rng.randf()
+						)
+						if rng.randf() < .43:
+							column(spot + Vector3.UP * .21, .086, .16, Color("ffae63"), .55, 6)
+		if not bridge:
+			var point := Track.ground(Track.center(a.lerp(b, .5)), -3.2)
+			column(point - Vector3.UP * 1.4, 3.4, 5.2, Color("253951"), 1.6, 7)
+	rail(Track.edge(rows[0], 1), Track.edge(rows[0], -1), false)
+	rail(Track.edge(rows[-1], -1), Track.edge(rows[-1], 1), false)
 
 
 func build_distance() -> void:
-	for point in [
-		Vector3(11, -5, -14),
-		Vector3(-15, -2, -6),
-		Vector3(16, -9, 2),
-		Vector3(-6, -6, -19),
-		Vector3(-12, -11, 7),
-		Vector3(24, -2, -9)
-	]:
-		var r := rng.randf_range(1.7, 3.8)
+	for i in 38:
+		var z := -rng.randf_range(-18., 162.)
+		var x := (-1 if i % 2 else 1) * rng.randf_range(19., 44.) + Track.section(z).y
+		var point := Vector3(x, rng.randf_range(-14., 2.), z)
+		var r := rng.randf_range(2.2, 6.5)
 		column(point - Vector3.UP * r, .23 * r, 2 * r, Color("33455f"), 4.4, 7)
 		column(point, r, .18 * r, Color("366270"), .97, 7)
-		for i in 9:
+		for j in 8:
 			pine(
 				(
 					point
@@ -263,43 +427,104 @@ func build_distance() -> void:
 						rng.randf_range(-r * .54, r * .54), 0, rng.randf_range(-r * .55, r * .55)
 					)
 				),
-				rng.randf_range(1.4, 3.75),
+				rng.randf_range(2.5, 6.),
 				true
 			)
-		for i in 6:
-			var p: Vector3 = (
-				point
-				+ Vector3(
-					rng.randf_range(-r, r), -r * rng.randf_range(.5, 1.9), rng.randf_range(-r, r)
-				)
+	for p in [
+		Vector3(-11, 0, -24),
+		Vector3(27, 0, -46),
+		Vector3(1, 0, -66),
+		Vector3(-22, -2, -105),
+		Vector3(12, -1, -138)
+	]:
+		windmill(p)
+	for p in [Vector2(14, -59), Vector2(14, -72)]:
+		var base := Track.ground(p)
+		for side in [-1, 1]:
+			var post: Vector3 = base + Vector3.RIGHT * side * 3.22
+			column(post + Vector3.UP * 2.5, .195, 5., Color("c65939"), .86)
+			column(post + Vector3.UP * 5, .32, .34, Color("ffb040"))
+			column(post + Vector3.UP * 5.53, .5, .8, Color("13314b"), 0., 6)
+			beam(
+				post + Vector3.UP * 3.1,
+				post + Vector3.UP * 4.7 + Vector3.LEFT * side * 1.55,
+				.2,
+				.22,
+				Color("e67f46")
 			)
-			column(p, .24, rng.randf_range(1.4, 3.5), Color("314561"), 2., 6)
+		box(base + Vector3.UP * 4.7, Vector3(7, .31, .34), Color("e66b3b"))
+		box(base + Vector3.UP * 4.88, Vector3(7.5, .12, .5), Color("ffc45a"))
+	for p in [Vector2(0, -6), Vector2(14, -37), Vector2(-9, -101), Vector2(0, -125)]:
+		bunting(p)
 
 
-func build_fairway() -> void:
-	for i in 16:
-		var c := Color("409c75") if i % 2 == 0 else Color("388e6f")
-		box(Vector3(0, -.071, -8.25 + i * 1.1), Vector3(7.6, .14, 1.101), c)
+func windmill(base: Vector3) -> void:
+	column(base + Vector3.DOWN * 4, 1.3, 8., Color("33455f"), 3., 7)
+	column(base, 4, .54, Color("386b69"))
+	column(base + Vector3.UP * 3.5, 2.15, 7, Color("f4d4a0"), .65, 10)
+	column(base + Vector3.UP * 7.95, 2.04, 2.5, Color("e36043"), .0, 10)
+	for y in [1., 5.4, 6.7]:
+		column(base + Vector3.UP * y, 2.23 - y * .105, .25, Color("5c4043"), 1., 10)
+	var wheel := Node3D.new()
+	add_child(wheel)
+	wheel.position = base + Vector3(0, 5.8, 2.)
+	wheels.append(wheel)
+	sphere(wheel, Vector3.ZERO, .5, Color("e55d39"))
+	for j in 4:
+		var arm := Node3D.new()
+		wheel.add_child(arm)
+		arm.rotation.z = j * PI * .5
+		var bar := piece(arm, cube, Vector3(0, 2.25, 0), Color("854638"))
+		bar.scale = Vector3(.19, 4.5, .18)
+		var sail := piece(arm, cube, Vector3(.46, 3., 0), Color("fff6ce"))
+		sail.scale = Vector3(.81, 3., .115)
+		var tip := piece(arm, cube, Vector3(.46, 4.35, .01), Color("fa7240"))
+		tip.scale = Vector3(.84, .29, .134)
+
+
+func bunting(p: Vector2) -> void:
+	var width := Track.section(p.y).z + .6
+	var base := Track.ground(p)
+	for side in [-1, 1]:
+		column(base + Vector3(width * side, 2.75, 0), .095, 5.5, Color("784339"))
+		column(base + Vector3(width * side, 5.56, 0), .14, .19, Color("ffc45a"))
+	for i in 19:
+		var t := i / 19.
+		var s := (i + 1.) / 19.
+		var a := base + Vector3((2. * t - 1.) * width, 5.48 - 1.14 * sin(t * PI), 0)
+		var b := base + Vector3((2. * s - 1.) * width, 5.48 - 1.14 * sin(s * PI), 0)
+		beam(a, b, .026, .03, Color("683941"))
+		var mid := (a + b) * .5 + Vector3.DOWN * .57
+		quad(
+			a.lerp(b, .1),
+			a.lerp(b, .9),
+			mid,
+			mid,
+			[Color("ff6135"), Color("ffca40"), Color("46dbce"), Color("fff1cd")][i % 4]
+		)
 
 
 func build_course() -> void:
-	var lim := Rules.LIMIT
-	for sign_side in [-1, 1]:
-		for axis in [0, 2]:
-			var pos := Vector3(0, .075, 0)
-			var s := Vector3(8.04, .23, 18.04)
-			pos[axis] = sign_side * ((lim.x if axis == 0 else lim.y) + .11)
-			s[axis] = .22
-			box(pos, s, Color("163c4d"))
-			box(pos + Vector3.UP * .132, Vector3(s.x, .04, s.z), Color("afdcb2"))
-			for i in range(-8 if axis == 0 else -3, 9 if axis == 0 else 4):
-				var marker := pos + Vector3.UP * .165
-				marker[2 - axis] = i
-				box(marker, Vector3(.22, .02, .22), Color("538885"))
-	var cup := world(Rules.CUP)
+	for peg in Track.PEGS:
+		var p := Track.ground(Vector2(peg.x, peg.y))
+		for row in [
+			Vector3(.04, 1., .7),
+			Vector3(.42, .92, .15),
+			Vector3(.58, 1., .17),
+			Vector3(.69, .77, .08),
+			Vector3(.74, .37, .05)
+		]:
+			var color := Color("163b50")
+			if is_equal_approx(row.x, .42) or row.x > .73:
+				color = Color("ffe184")
+			elif row.x > .5:
+				color = Color("ed6246")
+			column(p + Vector3.UP * row.x, row.y * peg.z, row.z, color, 1., 24)
+
+	var cup := Track.ground(Rules.CUP)
 	column(cup, .92, .016, Color("77d7a0"), 1., 48)
-	column(cup, .395, .035, Color("edffd4"), 1., 48)
-	column(cup, .32, .042, Color("102637"), 1., 48)
+	column(cup, .48, .035, Color("edffd4"), 1., 48)
+	column(cup, Rules.CAPTURE, .042, Color("102637"), 1., 48)
 	column(cup + Vector3.UP * 1.33, .033, 2.65, Color("fff9db"), 1., 10)
 	sphere(self, cup + Vector3.UP * 2.68, .069, Color("ffcd5e"), true)
 	add_child(flag)
@@ -309,18 +534,20 @@ func build_course() -> void:
 	for i in 3:
 		var stripe := piece(flag, cube, Vector3(.13 + .08 * i, 0, .018), Color("ffcf8c"), true)
 		stripe.scale = Vector3(.032, .56, .01)
-	for i in 2:
+	for i in Rules.GATES.size():
 		var g: Dictionary = Rules.GATES[i]
 		var qp := QuadMesh.new()
 		qp.size = Vector2(g.hi - g.lo, 1.05)
-		var wall := piece(self, qp, Vector3((g.hi + g.lo) * .5, .55, g.z), COLORS[i], true)
+		var wall := piece(
+			self, qp, Track.ground(Vector2((g.hi + g.lo) * .5, g.z), .55), COLORS[i], true
+		)
 		var shader := ShaderMaterial.new()
 		shader.shader = GATE
 		shader.set_shader_parameter("tint", COLORS[i])
 		wall.material_override = shader
 		gates.append(shader)
 		for x in [g.lo, g.hi]:
-			var p := Vector3(x, 0, g.z)
+			var p := Track.ground(Vector2(x, g.z))
 			column(p + Vector3.UP * .12, .157, .24, Color("1b3751"))
 			column(p + Vector3.UP * .59, .075, 1.1, Color("354369"))
 			var bar := piece(self, cube, p + Vector3.UP * .68, COLORS[i], true)
@@ -341,6 +568,13 @@ func halo(parent: Node3D, p: Vector3, size: float, color: Color) -> void:
 
 func build_ball() -> void:
 	add_child(electron)
+	var marker := TorusMesh.new()
+	marker.inner_radius = .32
+	marker.outer_radius = .4
+	marker.rings = 36
+	marker.ring_segments = 6
+	landing = piece(self, marker, Vector3.ZERO, Color.WHITE, true)
+	landing.visible = false
 	add_child(shadow)
 	var spot := CylinderMesh.new()
 	spot.height = .006
@@ -372,40 +606,83 @@ func build_ball() -> void:
 		sphere(o, Vector3(.33, 0, 0), .044, Color.WHITE, true)
 
 
-func update_camera() -> void:
+func update_camera(dt: float, game, aim: Vector2) -> void:
 	var size := get_viewport().get_visible_rect().size
 	var ratio := size.x / size.y
-	var angle := lerpf(.95 if not top_view else 0., .70, intro)
-	var pitch := lerpf(.77 if not top_view else 1.49, .44, intro)
-	var dist := lerpf(28.0 if not top_view else 34.0, 24.2, intro) * maxf(1., 1.53 / ratio)
-	var right := Vector3(cos(angle), 0, -sin(angle))
-	var target := -right * (3.9 * intro) + Vector3.UP * (.92 * intro) + Vector3(0, 0, .65)
-	camera.fov = 39
-	camera.position = (
-		target + Vector3(sin(angle) * cos(pitch), sin(pitch), cos(angle) * cos(pitch)) * dist
-	)
-	camera.look_at(target)
+	var speed: float = game.velocity.length()
+	var heading := aim
+	if speed > 0.05 and not reduced:
+		heading = game.velocity.normalized()
+	var desired := Vector2.UP.angle_to(heading)
+	var turning := wrapf(desired - yaw, -PI, PI)
+	# A reversal at a wall should sweep around, never cut through the ball.
+	if reduced or intro >= .999:
+		yaw = desired
+	else:
+		var response := 5.5 if speed > 0 else 14.
+		yaw += clampf(turning * (1. - exp(-response * dt)), -dt * 4.2, dt * 4.2)
+	var forward := Vector2.UP.rotated(yaw)
+	var speed_ratio := minf(speed / Rules.MAX_SPEED, 1.)
+	pullback = lerpf(pullback, speed_ratio if not reduced else 0., 1. - exp(-dt * 4.))
+	var dist := 5.15 * zoom + 1.3 * pullback
+	var p: Vector2 = game.position
+	var base := Track.ground(p, .21)
+	var above := dist * .56
+	var from := p - forward * dist
+	var climb := Track.height(from.y) - Track.height(p.y)
+	above += maxf(-.38, climb * .65)
+	var chase := base - world(forward) * dist + Vector3.UP * above
+	var pitch := atan2(above, dist) - .212
+	var gaze := world(forward) * cos(pitch) + Vector3.DOWN * sin(pitch)
+	camera.fov = lerpf(56. + pullback * 5., 41., intro)
+	camera.position = chase
+	camera.look_at(chase + gaze)
+	if top_view and intro <= 0:
+		# A north-up survey of the next stretch. The minimap shows the whole hole.
+		camera.fov = 49.
+		var mid := Track.ground(p + Vector2.UP * 7)
+		camera.position = mid + Vector3(0, 41, 1)
+		camera.look_at(mid)
+	elif intro > 0.:
+		var target := Vector3(-4.4, 2.55, -6.)
+		var overview := target + Vector3(11., 9.8, 19.6)
+		var amount := smoothstep(0., 1., intro)
+		camera.position = chase.lerp(overview, amount)
+		camera.look_at(camera.position + gaze.slerp((target - overview).normalized(), amount))
 	sky.set_shader_parameter("aspect", ratio)
-	sky.set_shader_parameter("sun", Vector2(.757, .211).lerp(Vector2(.76, .133), 1. - intro))
-	sky.set_shader_parameter("parallax", (1. - intro) * .029)
-	flag.rotation.y = angle
+	sky.set_shader_parameter("sun", Vector2(.745 + sin(yaw) * .14 * (1. - intro), .18))
+	sky.set_shader_parameter("parallax", sin(yaw) * .095 * (1. - intro))
+	flag.rotation.y = camera.rotation.y
+	for wheel in wheels:
+		wheel.rotation.z = clock * .48
+	for mat in scenery:
+		mat.set_shader_parameter("ball", base)
+		mat.set_shader_parameter("cutaway", intro < .35 and not top_view)
 
 
-func update_scene(dt: float, game, menu: bool, route: Array) -> void:
+func update_scene(dt: float, game, menu: bool, route: Array, aim: Vector2) -> void:
 	intro = move_toward(intro, 1. if menu else 0., 1. if reduced else dt * 1.8)
-	update_camera()
+	update_camera(dt, game, aim)
 	if not reduced:
 		clock += dt
 	orbit.rotation.y = clock * 1.4
-	for i in 2:
+	for i in gates.size():
+		var z: float = Rules.GATES[i].z
+		var behind: bool = (camera.position.z - z) * (game.position.y - z) < 0.
+		gates[i].set_shader_parameter("opacity", .16 if behind and not menu else 1.)
 		gates[i].set_shader_parameter("clock", clock)
 		gates[i].set_shader_parameter("pulse", pulses[i])
 		pulses[i] = maxf(0, pulses[i] - dt * 1.75)
-	electron.position = world(Rules.TEE if menu else game.position, Rules.RADIUS + .03)
+	electron.position = Track.ground(Rules.TEE if menu else game.position, Rules.RADIUS + .03)
 	electron.visible = menu or not game.sunk
 	electron.scale = Vector3.ONE * (1. + intro * .36)
 	shadow.visible = electron.visible
-	shadow.position = world(Rules.TEE if menu else game.position, .009)
+	shadow.rotation.x = (
+		atan((Track.height(game.position.y - .1) - Track.height(game.position.y + .1)) / .2)
+		if not menu
+		else 0.
+	)
+	shadow.position = Track.ground(Rules.TEE if menu else game.position, .009)
 	shadow.scale = electron.scale
 	finish_time = finish_time + dt if game.sunk and not menu else 0.
 	for i in sparks.size():
@@ -420,25 +697,36 @@ func update_scene(dt: float, game, menu: bool, route: Array) -> void:
 			s.rotation = Vector3(i * 1.34, t * 5., i + t * 3.)
 
 	var active: bool = not menu and not reduced and game.velocity != Vector2.ZERO
-	if active:
+	if active and dt > 0:
 		history.push_front(electron.position)
-	if history.size() > trail.size() or (not active and not history.is_empty()):
+	if not active:
+		history.clear()
+	elif history.size() > trail.size():
 		history.pop_back()
 	for i in trail.size():
 		trail[i].visible = i < history.size() and active
 		if trail[i].visible:
 			trail[i].position = history[i]
 			trail[i].scale = Vector3.ONE * .19 * (1. - float(i) / trail.size())
+	landing.visible = not route.is_empty()
+	if landing.visible:
+		var last: Dictionary = route.back()
+		var goal: bool = last.kind == "cup"
+		var stop: Vector2 = Rules.CUP if goal else last.at
+		landing.position = Track.ground(stop, .07)
+		landing.rotation.x = atan((Track.height(stop.y - .1) - Track.height(stop.y + .1)) / .2)
+		landing.scale = Vector3.ONE * (1.85 if goal else 1.)
+		landing.material_override = material(Color("ffdf52") if goal else Color.WHITE, true)
 	var idx := 0
 	var from: Vector2 = game.position
 	for event in route:
 		var to: Vector2 = event.at
-		var n := ceili(from.distance_to(to) / .29)
+		var n := ceili(from.distance_to(to) / .36)
 		for j in range(1, n + 1):
 			if idx >= dots.size():
 				break
-			dots[idx].position = world(from.lerp(to, float(j) / n), .055)
-			dots[idx].scale = Vector3.ONE * (.14 if j == n else .079)
+			dots[idx].position = Track.ground(from.lerp(to, float(j) / n), .055)
+			dots[idx].scale = Vector3.ONE * (.16 if j == n and event.kind != "seam" else .074)
 			dots[idx].visible = true
 			idx += 1
 		from = to

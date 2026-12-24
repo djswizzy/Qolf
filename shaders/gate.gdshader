@@ -3,6 +3,7 @@ render_mode unshaded, cull_disabled, depth_draw_never;
 uniform vec4 tint : source_color;
 uniform float clock;
 uniform float pulse;
+uniform float opacity = 1.0;
 void fragment() {
 	vec2 p = UV;
 	float x = p.x*6.2831853;
@@ -15,5 +16,5 @@ void fragment() {
 	intensity += 1.-smoothstep(0.,.021,min(p.y,1.-p.y));
 	intensity += 1.-smoothstep(0.,.009,edge);
 	ALBEDO = mix(tint.rgb, vec3(1.), intensity*.8 + pulse*.45);
-	ALPHA = clamp(.49 + stripe*.22 + intensity*.83 + .36*pow(p.y,3.)+.32*pulse,0.,1.);
+	ALPHA = opacity * clamp(.49 + stripe*.22 + intensity*.83 + .36*pow(p.y,3.)+.32*pulse,0.,1.);
 }
