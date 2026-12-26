@@ -1,0 +1,65 @@
+name: Windows standalone
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verified Godot editor and Windows templates
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable'
+          function Get-GodotFile($suffix, $digest, $file) {
+            curl.exe --fail --location --silent --show-error --retry 3 "${base}_$suffix" --output $file
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $digest) {
+              throw "Download failed or checksum mismatch for $suffix"
+            }
+          }
+          Set-Location $env:RUNNER_TEMP
+          Get-GodotFile 'win64.exe.zip' '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953' editor.zip
+          Get-GodotFile 'export_templates.tpz' 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011' templates.zip
+          7z x editor.zip -oeditor -y
+          if ($LASTEXITCODE -ne 0) { throw 'Editor extraction failed' }
+          7z x templates.zip 'templates/windows*' 'templates/*.dll' 'templates/version.txt' -y
+          if ($LASTEXITCODE -ne 0) { throw 'Template extraction failed' }
+          $dest = "$env:APPDATA\Godot\export_templates"
+          New-Item -ItemType Directory -Path $dest -Force
+          Move-Item templates "$dest\4.7.2.stable"
+      - name: Build and test the standalone game
+        shell: pwsh
+        run: |
+          $editor = "$env:RUNNER_TEMP\editor\Godot_v4.7.2-stable_win64_console.exe"
+          $out = "$env:RUNNER_TEMP\Qolf"
+          New-Item -ItemType Directory -Path $out
+          & $editor --headless --import
+          if ($LASTEXITCODE -ne 0) { throw 'Import failed' }
+          & $editor --headless --script Tests/physics_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Physics tests failed' }
+          & $editor --headless --export-release 'Windows Desktop' "$out\Qolf.exe"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path "$out\Qolf.pck")) { throw 'Export failed' }
+          New-Item -ItemType Directory -Path "$out\Licenses"
+          Copy-Item assets/*.txt,assets/audio/*.txt "$out\Licenses"
+          $log = "$env:RUNNER_TEMP\startup.log"
+          $game = Start-Process "$out\Qolf.exe" -WorkingDirectory $out -ArgumentList "--headless --quit-after 90 --log-file `"$log`"" -PassThru
+          if (!$game.WaitForExit(60000)) { throw 'Game startup timed out' }
+          Get-Content $log
+          if ($game.ExitCode -ne 0 -or (Select-String -Path $log -Pattern 'ERROR:|SCRIPT ERROR|FATAL:')) {
+            throw 'Standalone launch failed'
+          }
+          Get-ChildItem $out
+          Compress-Archive -Path $out -DestinationPath Qolf-Windows-x64.zip
+          Get-FileHash Qolf-Windows-x64.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Qolf-Windows-x64
+          path: Qolf-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

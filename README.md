@@ -1,5 +1,9 @@
 # Qolf
 
+[**Download Qolf for macOS or Windows**](https://github.com/djswizzy/Qolf/releases/latest) · No Godot installation required.
+
+Extract the ZIP first. On Mac, open Qolf.app. On Windows, keep the extracted folder together and open Qolf.exe. The macOS app is ad hoc signed and the Windows build is unsigned.
+
 ![Qolf title screen](Docs/title.png)
 
 **Valley Tour · v0.5** brings four playable holes to the mountain valley. Choose any hole from Play, or use Next hole after sinking a putt. Each has a separate personal best. The original First Light score carries over.
@@ -154,6 +158,8 @@ touch build/.gdignore
 godot --headless --export-release macOS build/Qolf.app
 codesign --verify --deep --strict build/Qolf.app
 ```
+
+The manual **Windows standalone** workflow builds and tests a Windows x64 ZIP. To export locally with the matching Windows templates, run `godot --headless --export-release "Windows Desktop" build/Qolf.exe` after importing. Distribute the whole output folder, including Qolf.pck and any DLLs, alongside the license files from assets and assets/audio.
 
 ## Project layout and credits
 
